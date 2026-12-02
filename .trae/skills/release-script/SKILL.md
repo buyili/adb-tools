@@ -14,10 +14,12 @@ description: Build Flutter Windows release artifacts and publish them to GitHub 
 ## 前置条件
 
 1. **工作区干净**：脚本第一行即 `git status --porcelain` 检查，若有未提交改动会直接退出。
-2. **GitHub 或 Gitee Token**：
-   - GitHub：`$env:GITHUB_TOKEN = "ghp_xxx"`（scope: `repo` 或 `public_repo`）
-   - Gitee：`$env:GITEE_TOKEN = "xxxx"`（scope: `projects` + `user_info`）
-   - 脚本会根据 `git remote get-url origin` 自动识别平台（`github.com` / `gitee.com`）。
+2. **GitHub 或 Gitee Token**：三级 fallback，优先级从高到低 ——
+   - 当前 PowerShell 会话环境变量 `$env:GITHUB_TOKEN` / `$env:GITEE_TOKEN`
+   - 仓库级配置 `scripts/.release.env`（KEY=VALUE 格式，已在 `.gitignore`）
+   - 用户级配置 `~/.adb-tools/release.env`（跨项目共享）
+   - GitHub scope：`repo` 或 `public_repo`；Gitee scope：`projects` + `user_info`。
+   - 脚本根据 `git remote get-url origin` 自动识别平台（`github.com` / `gitee.com`）。
 3. **本机有 VS C++ 工具链**：`flutter doctor` 中 `Visual Studio - develop Windows apps` 为勾号。
 
 ## 参数
@@ -34,8 +36,11 @@ Tag 固定为 `v<Version>`（带 v 前缀）。
 ## 标准发布流程
 
 ```powershell
-# 1. 设置 token（新开的 PowerShell 里只影响当前进程）
+# 1. 设置 token（任选其一）
+#    A. 会话环境变量
 $env:GITHUB_TOKEN = "ghp_xxx"
+#    B. 写入 scripts/.release.env 或 ~/.adb-tools/release.env
+#       （格式：KEY=VALUE，支持 # 注释、单/双引号包裹值）
 
 # 2. 先 DryRun 确认没问题（产物、sha256、tag message）
 .\scripts\release.ps1 -DryRun -Version 0.2.0 -Note "Release v0.2.0"
@@ -71,7 +76,7 @@ $env:GITHUB_TOKEN = "ghp_xxx"
 | `Tag vX.Y.Z already exists` | 本地 tag 已存在，先 `git tag -d vX.Y.Z` 删除旧 tag（如果已 push 过则用 `-f` 强推） |
 | `flutter build failed` | 通常是 C++ 工具链缺失，跑 `flutter doctor` 确认 |
 | `Unknown origin URL: ...` | 脚本只识别 github.com / gitee.com，把 origin 设成这两种之一 |
-| `Environment variable GITHUB_TOKEN is required` | 在当前 PowerShell 会话里重新 `$env:GITHUB_TOKEN = "..."` |
+| `Missing GITHUB_TOKEN / GITEE_TOKEN` | 三级 fallback 都没找到，重新 `$env:GITHUB_TOKEN = "..."` 或写入 `scripts/.release.env` / `~/.adb-tools/release.env` |
 | 上一个 DryRun 的 tag 没删 | `git tag -d v0.2.0` 删掉 |
 | 构建产物是旧 VS 路径 | 删掉 `build/windows` 目录让 CMake 重新生成 |
 

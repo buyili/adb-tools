@@ -145,7 +145,8 @@ if ($DryRun) {
     Write-Host ""
     Write-Host "Next steps:" -ForegroundColor Cyan
     Write-Host "  git push origin $Tag"
-    Write-Host "  Set GITHUB_TOKEN or GITEE_TOKEN and rerun WITHOUT -DryRun"
+    Write-Host "  Provide token via env var, $repoEnvPath, or $userEnvPath"
+    Write-Host "  then rerun WITHOUT -DryRun"
     exit 0
 }
 

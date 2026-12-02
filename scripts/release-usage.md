@@ -17,17 +17,37 @@
 
 ### Token
 
+支持三级 fallback，按以下优先级查找（先匹配到就用）：
+
+1. **当前 PowerShell 会话环境变量**：`$env:GITHUB_TOKEN` / `$env:GITEE_TOKEN`
+2. **仓库级配置**：`scripts/.release.env`（跟随项目，已加入 `.gitignore` 不会被提交）
+3. **用户级配置**：`%USERPROFILE%\.adb-tools\release.env`（跨项目共享）
+
+三种写法任选其一。
+
+**方式 A — 会话环境变量**（适合一次性发布）：
+
 ```powershell
 # GitHub
 $env:GITHUB_TOKEN = "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-# 需要 scope: repo  或  public_repo
-
 # Gitee
 $env:GITEE_TOKEN = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-# 需要 scope: projects + user_info
 ```
 
-脚本根据 `git remote get-url origin` 自动识别平台，只读取对应环境变量。
+**方式 B — 配置文件**（推荐长期用）：
+
+```powershell
+# scripts/.release.env
+GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# 或同时写（脚本自动识别 origin，只取对应平台）
+GITEE_TOKEN=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+```
+
+文件格式简单：每行 `KEY=VALUE`，`#` 开头的是注释，空行忽略，可选单/双引号包裹值。
+
+Token scope：GitHub 需 `repo` 或 `public_repo`；Gitee 需 `projects` + `user_info`。
+
+> ⚠️ 仓库级 `scripts/.release.env` 已加入 `.gitignore`，绝不要手动把它加进 git。用户级 `~/.adb-tools/release.env` 更安全，因为完全不在仓库里。
 
 ---
 
@@ -143,7 +163,8 @@ Artifact:
 
 Next steps:
   git push origin v0.2.0
-  Set GITHUB_TOKEN or GITEE_TOKEN and rerun WITHOUT -DryRun
+  Provide token via env var, scripts/.release.env,
+  or ~/.adb-tools/release.env, then rerun WITHOUT -DryRun
 ```
 
 ---
@@ -156,7 +177,7 @@ Next steps:
 | `Tag vX.Y.Z already exists` | 本地 tag 已存在 | `git tag -d vX.Y.Z` 删掉旧 tag；如已 push 过需 `git push origin vX.Y.Z -f` |
 | `flutter build failed (非零)` | 构建失败 | `flutter doctor` 检查 C++ 工具链；若指向旧 VS 路径，删 `build/windows` 重跑 |
 | `Unknown origin URL: ...` | origin 不是 github.com / gitee.com | `git remote set-url origin https://github.com/xxx/xxx.git` |
-| `Environment variable GITHUB_TOKEN is required` | token 未设置 | 当前 PowerShell 里重新 `$env:GITHUB_TOKEN = "..."` |
+| `Missing GITHUB_TOKEN / GITEE_TOKEN` | 三级 fallback 都没找到 | 重新 `$env:GITHUB_TOKEN = "..."`，或写入 `scripts/.release.env` / `~/.adb-tools/release.env` |
 | `Upload asset failed: 403` | token scope 不够 | GitHub 用 `repo` 或 `public_repo`；Gitee 用 `projects + user_info` |
 | 上次 DryRun 的 tag 没删 | 手动清理 | `git tag -d vX.Y.Z`；`Remove-Item -Recurse -Force dist` |
 
