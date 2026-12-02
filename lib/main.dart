@@ -20,6 +20,13 @@ const int port = kDebugMode ? 6665 : 6666;
 
 ServerSocket? server;
 
+/// 浅色 / 深色主题各自使用的窗口图标（相对 flutter_assets）
+///
+/// 图标文件需放在 assets/icons/ 下，并在 pubspec.yaml 的 assets: 里列出目录。
+/// 默认两套使用同一文件占位，后续替换为真正的浅色 / 深色风格图标即可。
+const String _lightIcon = 'icons/app_icon_light.ico';
+const String _darkIcon  = 'icons/app_icon_dark.ico';
+
 /// 将应用主题模式解析为实际亮度，用于同步原生窗口标题栏
 Brightness _resolveBrightness(ThemeMode mode) {
   return switch (mode) {
@@ -28,6 +35,11 @@ Brightness _resolveBrightness(ThemeMode mode) {
     ThemeMode.system =>
       WidgetsBinding.instance.platformDispatcher.platformBrightness,
   };
+}
+
+/// 根据主题模式返回对应的窗口图标路径
+String _resolveIcon(ThemeMode mode) {
+  return _resolveBrightness(mode) == Brightness.dark ? _darkIcon : _lightIcon;
 }
 
 Future<void> main(List<String> args) async {
@@ -79,6 +91,8 @@ Future<void> main(List<String> args) async {
   windowManager.waitUntilReadyToShow(windowOptions, () async {
     // 让原生标题栏（含关闭/最小化/最大化按钮）的明暗与应用主题保持一致
     await windowManager.setBrightness(_resolveBrightness(themeMode));
+    // 窗口图标也跟随主题切换
+    await windowManager.setIcon(_resolveIcon(themeMode));
     await windowManager.show();
     await windowManager.focus();
   });
@@ -145,9 +159,10 @@ class _MainAppState extends ConsumerState<MainApp> with WidgetsBindingObserver {
 
   @override
   void didChangePlatformBrightness() {
-    // 跟随系统主题时，系统明暗变化后同步标题栏
+    // 跟随系统主题时，系统明暗变化后同步标题栏与窗口图标
     if (ref.read(themeProvider) == ThemeMode.system) {
       windowManager.setBrightness(_resolveBrightness(ThemeMode.system));
+      windowManager.setIcon(_resolveIcon(ThemeMode.system));
     }
   }
 
@@ -157,6 +172,7 @@ class _MainAppState extends ConsumerState<MainApp> with WidgetsBindingObserver {
 
     ref.listen<ThemeMode>(themeProvider, (previous, next) {
       windowManager.setBrightness(_resolveBrightness(next));
+      windowManager.setIcon(_resolveIcon(next));
     });
 
     return ToastificationWrapper(
