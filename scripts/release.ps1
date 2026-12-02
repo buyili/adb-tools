@@ -180,9 +180,11 @@ if (-not $token) {
 Info "Push tag to origin..."
 $pair = "x-access-token:$token"
 $b64  = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($pair))
-& git -c http.extraHeader="Authorization: Basic $b64" push origin $Tag 2>&1 | ForEach-Object { $_ }
-$pushOk = ($LASTEXITCODE -eq 0)
-if (-not $pushOk) {
+# Capture exit code directly; git writes progress to stderr which PS5 may misclassify as error.
+$pushOutput = & git -c http.extraHeader="Authorization: Basic $b64" push origin $Tag 2>&1
+$pushCode   = $LASTEXITCODE
+$pushOutput | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { $_.ToString() } else { $_ } }
+if ($pushCode -ne 0) {
     # If tag already exists on the remote we can safely skip push and proceed.
     $remoteTag = git -c http.extraHeader="Authorization: Basic $b64" ls-remote --tags origin "refs/tags/$Tag"
     if ($LASTEXITCODE -eq 0 -and $remoteTag) {
