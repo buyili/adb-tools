@@ -212,9 +212,12 @@ if ($platform -eq 'github') {
     $zipBytes = [System.IO.File]::ReadAllBytes($ZipPath)
 
     Info "Create GitHub Release $Tag..."
-    $body = @{ tag_name = $Tag; name = "Release $Tag"; body = $Note; draft = $false; prerelease = $false } | ConvertTo-Json
+    # PS 5.1 encodes a string body as ASCII, turning non-ASCII (e.g. Chinese) into '?'.
+    # Send UTF-8 bytes explicitly so the release notes survive intact.
+    $json = @{ tag_name = $Tag; name = "Release $Tag"; body = $Note; draft = $false; prerelease = $false } | ConvertTo-Json
+    $body = [Text.Encoding]::UTF8.GetBytes($json)
     try {
-        $rel = Invoke-RestMethod -Method Post -Uri $api -Headers $headers -ContentType 'application/json' -Body $body
+        $rel = Invoke-RestMethod -Method Post -Uri $api -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $body
     } catch {
         Fail "Create release failed: $($_.Exception.Message)`n$($_.ErrorDetails.Message)"
     }
