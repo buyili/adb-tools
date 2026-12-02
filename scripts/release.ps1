@@ -180,16 +180,19 @@ if (-not $token) {
 Info "Push tag to origin..."
 $pair = "x-access-token:$token"
 $b64  = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($pair))
-# Redirect stderr to file so PS5 doesn't treat it as NativeCommandError; then read exit code directly.
-$errLog = Join-Path $env:TEMP "adb-tools-git-push-err.log"
-Remove-Item $errLog -ErrorAction SilentlyContinue
-& git -c http.extraHeader="Authorization: Basic $b64" push origin $Tag 2>$errLog
-$pushCode = $LASTEXITCODE
+$errLog = Join-Path $env:TEMP "adb-tools-git-err.log"
+$outLog = Join-Path $env:TEMP "adb-tools-git-out.log"
+Remove-Item $errLog,$outLog -ErrorAction SilentlyContinue
+$gitPushArgs = @('-c', "http.extraHeader=Authorization: Basic $b64", 'push', 'origin', $Tag)
+$pushProc = Start-Process -FilePath 'git' -ArgumentList $gitPushArgs -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+$pushCode = $pushProc.ExitCode
 if ($pushCode -ne 0) {
     $errMsg = (Get-Content $errLog -ErrorAction SilentlyContinue) -join "`n"
     # If tag already exists on the remote we can safely skip push and proceed.
-    $remoteTag = git -c http.extraHeader="Authorization: Basic $b64" ls-remote --tags origin "refs/tags/$Tag" 2>$errLog
-    if ($LASTEXITCODE -eq 0 -and $remoteTag) {
+    Remove-Item $errLog,$outLog -ErrorAction SilentlyContinue
+    $lsProc = Start-Process -FilePath 'git' -ArgumentList @('-c', "http.extraHeader=Authorization: Basic $b64", 'ls-remote', '--tags', 'origin', "refs/tags/$Tag") -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+    $remoteTag = (Get-Content $outLog -ErrorAction SilentlyContinue)
+    if ($lsProc.ExitCode -eq 0 -and $remoteTag) {
         Warn "Tag $Tag already exists on remote; skipping push"
     } else {
         Fail "git push origin $Tag failed: $errMsg"
