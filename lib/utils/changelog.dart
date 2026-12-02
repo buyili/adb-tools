@@ -18,6 +18,17 @@ class ReleaseEntry {
 
 final List<ReleaseEntry> kReleaseHistory = [
   ReleaseEntry(
+    version: '0.3.0',
+    date: DateTime(2026, 12, 2),
+    summary: '版本更新检查 + 发布历史',
+    changes: [
+      'feat: 关于对话框内嵌发布历史列表',
+      'feat: 一键检查远端版本更新（GitHub/Gitee Release API）',
+      'feat: VS Code tasks.json（Ctrl+Shift+B 直接跑 Windows 版）',
+      'fix: release.ps1 大文件上传改 HttpClient + 422 已存在容错',
+    ],
+  ),
+  ReleaseEntry(
     version: '0.2.0',
     date: DateTime(2026, 12, 2),
     summary: '主题适配 + 发布流水线',
