@@ -180,11 +180,23 @@ if (-not $token) {
 Info "Push tag to origin..."
 $pair = "x-access-token:$token"
 $b64  = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($pair))
-& git -c http.extraHeader="Authorization: Basic $b64" push origin $Tag
-if ($LASTEXITCODE -ne 0) { Fail "git push origin $Tag failed" }
-Ok "Tag pushed"
+& git -c http.extraHeader="Authorization: Basic $b64" push origin $Tag 2>&1 | ForEach-Object { $_ }
+$pushOk = ($LASTEXITCODE -eq 0)
+if (-not $pushOk) {
+    # If tag already exists on the remote we can safely skip push and proceed.
+    $remoteTag = git -c http.extraHeader="Authorization: Basic $b64" ls-remote --tags origin "refs/tags/$Tag"
+    if ($LASTEXITCODE -eq 0 -and $remoteTag) {
+        Warn "Tag $Tag already exists on remote; skipping push"
+    } else {
+        Fail "git push origin $Tag failed"
+    }
+} else {
+    Ok "Tag pushed"
+}
 
 # ── 10. Create Release + upload asset ────────────────────────────────────
+# GitHub API requires TLS 1.2; PowerShell 5 defaults may not negotiate it.
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $headers = @{ Authorization = "Bearer $token"; 'User-Agent' = 'adb-tools-release' }
 
 if ($platform -eq 'github') {
