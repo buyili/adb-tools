@@ -180,16 +180,19 @@ if (-not $token) {
 Info "Push tag to origin..."
 $pair = "x-access-token:$token"
 $b64  = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($pair))
-# Run git without PowerShell's 2>&1 which turns stderr (git progress) into NativeCommandError and poisons LASTEXITCODE.
-& git -c http.extraHeader="Authorization: Basic $b64" push origin $Tag 2>$null
+# Redirect stderr to file so PS5 doesn't treat it as NativeCommandError; then read exit code directly.
+$errLog = Join-Path $env:TEMP "adb-tools-git-push-err.log"
+Remove-Item $errLog -ErrorAction SilentlyContinue
+& git -c http.extraHeader="Authorization: Basic $b64" push origin $Tag 2>$errLog
 $pushCode = $LASTEXITCODE
 if ($pushCode -ne 0) {
+    $errMsg = (Get-Content $errLog -ErrorAction SilentlyContinue) -join "`n"
     # If tag already exists on the remote we can safely skip push and proceed.
-    $remoteTag = git -c http.extraHeader="Authorization: Basic $b64" ls-remote --tags origin "refs/tags/$Tag" 2>$null
+    $remoteTag = git -c http.extraHeader="Authorization: Basic $b64" ls-remote --tags origin "refs/tags/$Tag" 2>$errLog
     if ($LASTEXITCODE -eq 0 -and $remoteTag) {
         Warn "Tag $Tag already exists on remote; skipping push"
     } else {
-        Fail "git push origin $Tag failed"
+        Fail "git push origin $Tag failed: $errMsg"
     }
 } else {
     Ok "Tag pushed"
