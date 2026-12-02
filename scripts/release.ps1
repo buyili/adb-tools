@@ -39,6 +39,36 @@ function Ok    { param([string]$m) Write-Host "    $m" -ForegroundColor Green }
 function Warn  { param([string]$m) Write-Host "    [warn] $m" -ForegroundColor Yellow }
 function Fail  { param([string]$m) Write-Host "    [FAIL] $m" -ForegroundColor Red; exit 1 }
 
+# Load .env-style config files (KEY=VALUE, # comments, blank lines ignored).
+# Merge order (later wins): repo scripts/.release.env -> user ~/.adb-tools/release.env.
+function Load-ReleaseEnv {
+    param([string[]]$Paths)
+    $merged = @{}
+    foreach ($p in $Paths) {
+        if (-not (Test-Path $p)) { continue }
+        foreach ($line in Get-Content $p) {
+            $l = $line.Trim()
+            if (-not $l -or $l.StartsWith('#')) { continue }
+            $idx = $l.IndexOf('=')
+            if ($idx -lt 1) { continue }
+            $key = $l.Substring(0, $idx).Trim()
+            $val = $l.Substring($idx + 1).Trim()
+            # Strip surrounding quotes
+            if ($val.Length -ge 2 -and (($val.StartsWith('"') -and $val.EndsWith('"')) -or
+                                         ($val.StartsWith("'") -and $val.EndsWith("'")))) {
+                $val = $val.Substring(1, $val.Length - 2)
+            }
+            if ($key -and $val) { $merged[$key] = $val }
+        }
+    }
+    return $merged
+}
+
+$repoEnvPath = Join-Path $PSScriptRoot '.release.env'
+$userEnvDir  = Join-Path $env:USERPROFILE '.adb-tools'
+$userEnvPath = Join-Path $userEnvDir 'release.env'
+$cfg = Load-ReleaseEnv @($repoEnvPath, $userEnvPath)
+
 # ── 1. Sanity: clean worktree ────────────────────────────────────────────
 Info "Check working tree..."
 $gitStatus = git status --porcelain 2>&1
@@ -143,10 +173,12 @@ if (-not $platform) {
 Ok "Platform=$platform  Repo=$owner/$repo"
 
 # ── 9. Auth token ─────────────────────────────────────────────────────────
-$token = if ($platform -eq 'github') { $env:GITHUB_TOKEN } else { $env:GITEE_TOKEN }
+# Precedence: $env:XXX directly set > repo scripts/.release.env > user ~/.adb-tools/release.env
+$envKey = if ($platform -eq 'github') { 'GITHUB_TOKEN' } else { 'GITEE_TOKEN' }
+$token  = if (Test-Path "Env:$envKey") { [Environment]::GetEnvironmentVariable($envKey, 'Process') } else { $null }
+if (-not $token -and $cfg.ContainsKey($envKey)) { $token = $cfg[$envKey] }
 if (-not $token) {
-    $envName = if ($platform -eq 'github') { 'GITHUB_TOKEN' } else { 'GITEE_TOKEN' }
-    Fail "Environment variable $envName is required"
+    Fail "Missing $envKey. Set it via env var, $repoEnvPath, or $userEnvPath"
 }
 
 # ── 10. Create Release + upload asset ────────────────────────────────────

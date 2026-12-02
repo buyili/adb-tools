@@ -44,3 +44,6 @@ app.*.map.json
 
 # FVM Version Cache
 .fvm/
+
+# Release secrets (tokens never commit)
+scripts/.release.env
