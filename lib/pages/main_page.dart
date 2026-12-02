@@ -7,9 +7,11 @@ import 'package:adb_tools/pages/man_page/right_side.dart';
 import 'package:adb_tools/providers/device_list_provider.dart';
 import 'package:adb_tools/utils/changelog.dart';
 import 'package:adb_tools/utils/dialog_utils.dart';
+import 'package:adb_tools/utils/update_checker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:toastification/toastification.dart';
 
 class MainPage extends ConsumerStatefulWidget {
   const MainPage({super.key});
@@ -147,9 +149,87 @@ class _VersionChipState extends State<_VersionChip> {
             icon: const Icon(Icons.open_in_new, size: 16),
             label: const Text('在浏览器中查看全部 Releases'),
           ),
+          TextButton.icon(
+            onPressed: () => _checkUpdate(context, currentVersion),
+            icon: const Icon(Icons.refresh, size: 16),
+            label: const Text('检查更新'),
+          ),
         ],
       ),
     );
+  }
+
+  static Future<void> _checkUpdate(
+    BuildContext context,
+    String currentVersion,
+  ) async {
+    // 先在按钮上显示 loading，这里简单用 toast + 异步。
+    toastification.show(
+      context: context,
+      title: const Text('正在检查更新…'),
+      style: ToastificationStyle.minimal,
+      autoCloseDuration: const Duration(seconds: 2),
+    );
+    try {
+      final remote = await UpdateChecker.fetchLatest();
+      if (remote == null) {
+        if (!context.mounted) return;
+        toastification.show(
+          context: context,
+          title: const Text('无法连接到 GitHub / Gitee'),
+          style: ToastificationStyle.minimal,
+          type: ToastificationType.warning,
+          autoCloseDuration: const Duration(seconds: 3),
+        );
+        return;
+      }
+      final cmp = UpdateChecker.compare(currentVersion, remote.tag);
+      if (cmp >= 0) {
+        if (!context.mounted) return;
+        toastification.show(
+          context: context,
+          title: Text('已是最新版本（v$currentVersion）'),
+          style: ToastificationStyle.minimal,
+          type: ToastificationType.success,
+          autoCloseDuration: const Duration(seconds: 3),
+        );
+        return;
+      }
+      // 有更新 → 弹窗。
+      if (!context.mounted) return;
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('发现新版本'),
+          content: Text(
+            '当前 v$currentVersion → 最新 ${remote.tag}\n\n'
+            '点击下方按钮在浏览器中下载。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('稍后'),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _openUrl(remote.url);
+              },
+              child: const Text('去下载'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      toastification.show(
+        context: context,
+        title: Text('检查失败：$e'),
+        style: ToastificationStyle.minimal,
+        type: ToastificationType.error,
+        autoCloseDuration: const Duration(seconds: 4),
+      );
+    }
   }
 
   static Future<void> _openUrl(String url) async {
