@@ -43,7 +43,7 @@ class UpdateChecker {
 
   /// 比较版本号。
   /// 返回正数：remote 更新；0：相同；负数：local 更新（或相同）。
-  /// 支持 "v" 前缀和 semver（如 0.2.0 / 0.2.0+1）。
+  /// 支持 "v" 前缀、semver 和 build number（如 0.2.0 / 0.2.0+1 / v0.2.0+42）。
   static int compare(String local, String remote) {
     final a = _parse(local);
     final b = _parse(remote);
@@ -51,19 +51,27 @@ class UpdateChecker {
       final cmp = (a[i] ?? 0).compareTo(b[i] ?? 0);
       if (cmp != 0) return cmp;
     }
-    return 0;
+    // build number（+ 后面的部分）作为第四段比较
+    final buildA = a[3] ?? 0;
+    final buildB = b[3] ?? 0;
+    return buildA.compareTo(buildB);
   }
 
   static List<int?> _parse(String v) {
     var s = v.trim();
     if (s.startsWith('v') || s.startsWith('V')) s = s.substring(1);
+    int? buildNum;
     final plusIdx = s.indexOf('+');
-    if (plusIdx > 0) s = s.substring(0, plusIdx);
+    if (plusIdx > 0) {
+      buildNum = int.tryParse(s.substring(plusIdx + 1));
+      s = s.substring(0, plusIdx);
+    }
     final parts = s.split('.');
     return [
       int.tryParse(parts.isNotEmpty ? parts[0] : ''),
       int.tryParse(parts.length > 1 ? parts[1] : ''),
       int.tryParse(parts.length > 2 ? parts[2] : ''),
+      buildNum,
     ];
   }
 

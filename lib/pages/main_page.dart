@@ -149,14 +149,19 @@ class _VersionChipState extends State<_VersionChip> {
     return FutureBuilder<PackageInfo>(
       future: _future,
       builder: (context, snapshot) {
-        final v = snapshot.data?.version ?? '…';
+        final info = snapshot.data;
+        final v = info?.version ?? '…';
+        final build = info?.buildNumber;
+        final label = build != null && build.isNotEmpty && build != '0'
+            ? 'v$v ($build)'
+            : 'v$v';
         return InkWell(
           borderRadius: BorderRadius.circular(4),
-          onTap: () => _showAbout(context, v),
+          onTap: () => _showAbout(context, v, build),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             child: Text(
-              'v$v',
+              label,
               style: TextStyle(fontSize: 11, color: color),
             ),
           ),
@@ -165,13 +170,20 @@ class _VersionChipState extends State<_VersionChip> {
     );
   }
 
-  static void _showAbout(BuildContext context, String currentVersion) {
+  static void _showAbout(
+    BuildContext context,
+    String currentVersion,
+    String? buildNumber,
+  ) {
     const repoUrl = 'https://github.com/buyili/adb-tools';
+    final appVersion = (buildNumber != null && buildNumber.isNotEmpty && buildNumber != '0')
+        ? '$currentVersion ($buildNumber)'
+        : currentVersion;
     showDialog(
       context: context,
       builder: (ctx) => AboutDialog(
         applicationName: 'ADB Tools',
-        applicationVersion: currentVersion,
+        applicationVersion: appVersion,
         applicationLegalese: '© ${DateTime.now().year}',
         children: [
           const SizedBox(height: 8),
@@ -199,7 +211,7 @@ class _VersionChipState extends State<_VersionChip> {
             label: const Text('在浏览器中查看全部 Releases'),
           ),
           TextButton.icon(
-            onPressed: () => _checkUpdate(context, currentVersion),
+            onPressed: () => _checkUpdate(context, currentVersion, buildNumber),
             icon: const Icon(Icons.refresh, size: 16),
             label: const Text('检查更新'),
           ),
@@ -211,6 +223,7 @@ class _VersionChipState extends State<_VersionChip> {
   static Future<void> _checkUpdate(
     BuildContext context,
     String currentVersion,
+    String? buildNumber,
   ) async {
     // 先在按钮上显示 loading，这里简单用 toast + 异步。
     toastification.show(
