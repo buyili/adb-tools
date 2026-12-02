@@ -20,6 +20,16 @@ const int port = kDebugMode ? 6665 : 6666;
 
 ServerSocket? server;
 
+/// 将应用主题模式解析为实际亮度，用于同步原生窗口标题栏
+Brightness _resolveBrightness(ThemeMode mode) {
+  return switch (mode) {
+    ThemeMode.light => Brightness.light,
+    ThemeMode.dark => Brightness.dark,
+    ThemeMode.system =>
+      WidgetsBinding.instance.platformDispatcher.platformBrightness,
+  };
+}
+
 Future<void> main(List<String> args) async {
   bool isServer = false;
 
@@ -58,19 +68,20 @@ Future<void> main(List<String> args) async {
   // Must add this line.
   await windowManager.ensureInitialized();
 
+  var themeMode = await Db.getSavedTheme();
+
   WindowOptions windowOptions = const WindowOptions(
     size: Size(1280, 720),
     center: true,
-    backgroundColor: Colors.transparent,
     skipTaskbar: false,
     titleBarStyle: TitleBarStyle.normal,
   );
   windowManager.waitUntilReadyToShow(windowOptions, () async {
+    // 让原生标题栏（含关闭/最小化/最大化按钮）的明暗与应用主题保持一致
+    await windowManager.setBrightness(_resolveBrightness(themeMode));
     await windowManager.show();
     await windowManager.focus();
   });
-
-  var themeMode = await Db.getSavedTheme();
 
   runApp(ProviderScope(
     overrides: [
@@ -89,10 +100,12 @@ class MainApp extends ConsumerStatefulWidget {
   ConsumerState<MainApp> createState() => _MainAppState();
 }
 
-class _MainAppState extends ConsumerState<MainApp> {
+class _MainAppState extends ConsumerState<MainApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+
+    WidgetsBinding.instance.addObserver(this);
 
     // 监听端口
     if (server != null) {
@@ -125,8 +138,27 @@ class _MainAppState extends ConsumerState<MainApp> {
   }
 
   @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangePlatformBrightness() {
+    // 跟随系统主题时，系统明暗变化后同步标题栏
+    if (ref.read(themeProvider) == ThemeMode.system) {
+      windowManager.setBrightness(_resolveBrightness(ThemeMode.system));
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final themeMode = ref.watch(themeProvider);
+
+    ref.listen<ThemeMode>(themeProvider, (previous, next) {
+      windowManager.setBrightness(_resolveBrightness(next));
+    });
+
     return ToastificationWrapper(
       child: MaterialApp(
         debugShowCheckedModeBanner: true,
