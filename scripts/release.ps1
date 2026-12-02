@@ -109,8 +109,13 @@ if ($SkipBuild) {
 } else {
     Info "flutter build windows --release"
     $env:FLUTTER_SUPPRESS_ANALYTICS = 'true'
-    & flutter --no-version-check build windows --release
-    if ($LASTEXITCODE -ne 0) { Fail "flutter build failed ($LASTEXITCODE)" }
+    $flutterLog = Join-Path $env:TEMP "flutter_build_$(Get-Random).log"
+    & flutter --no-version-check build windows --release *> $flutterLog
+    $exit = $LASTEXITCODE
+    if ($exit -ne 0) {
+        Get-Content $flutterLog | Select-Object -Last 20
+        Fail "flutter build failed (exit=$exit)"
+    }
 }
 
 # ── 5. Zip ────────────────────────────────────────────────────────────────
