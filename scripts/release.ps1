@@ -183,14 +183,15 @@ $b64  = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($pair))
 $errLog = Join-Path $env:TEMP "adb-tools-git-err.log"
 $outLog = Join-Path $env:TEMP "adb-tools-git-out.log"
 Remove-Item $errLog,$outLog -ErrorAction SilentlyContinue
-$gitPushArgs = @('-c', "http.extraHeader=Authorization: Basic $b64", 'push', 'origin', $Tag)
+# Use single-string args so the space in "Authorization: Basic xxx" isn't split.
+$gitPushArgs = "-c `"http.extraHeader=Authorization: Basic $b64`" push origin `"$Tag`""
 $pushProc = Start-Process -FilePath 'git' -ArgumentList $gitPushArgs -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
 $pushCode = $pushProc.ExitCode
 if ($pushCode -ne 0) {
     $errMsg = (Get-Content $errLog -ErrorAction SilentlyContinue) -join "`n"
-    # If tag already exists on the remote we can safely skip push and proceed.
     Remove-Item $errLog,$outLog -ErrorAction SilentlyContinue
-    $lsProc = Start-Process -FilePath 'git' -ArgumentList @('-c', "http.extraHeader=Authorization: Basic $b64", 'ls-remote', '--tags', 'origin', "refs/tags/$Tag") -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+    $lsArgs = "-c `"http.extraHeader=Authorization: Basic $b64`" ls-remote --tags origin `"refs/tags/$Tag`""
+    $lsProc = Start-Process -FilePath 'git' -ArgumentList $lsArgs -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
     $remoteTag = (Get-Content $outLog -ErrorAction SilentlyContinue)
     if ($lsProc.ExitCode -eq 0 -and $remoteTag) {
         Warn "Tag $Tag already exists on remote; skipping push"
