@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:toastification/toastification.dart';
+import 'package:window_manager/window_manager.dart';
 
 class MainPage extends ConsumerStatefulWidget {
   const MainPage({super.key});
@@ -65,6 +66,12 @@ class _MainPageState extends ConsumerState<MainPage> {
                   ),
                 ],
               ),
+              // 左下角退出按钮
+              Positioned(
+                left: 8,
+                bottom: 2,
+                child: _ExitButton(),
+              ),
               // 右下角版本号，点击弹出 AboutDialog
               Positioned(
                 right: 8,
@@ -74,6 +81,48 @@ class _MainPageState extends ConsumerState<MainPage> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 左下角退出按钮，点击弹出确认对话框。
+class _ExitButton extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.outline;
+    return Tooltip(
+      message: '退出',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(4),
+        onTap: () => _confirmExit(context),
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Icon(Icons.exit_to_app, size: 18, color: color),
+        ),
+      ),
+    );
+  }
+
+  static void _confirmExit(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('退出 ADB Tools？'),
+        content: const Text('确认要退出应用吗？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              windowManager.close();
+            },
+            child: const Text('退出'),
+          ),
+        ],
       ),
     );
   }
