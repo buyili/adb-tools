@@ -31,6 +31,9 @@ migrate_working_dir/
 .pub/
 /build/
 
+# Release artifacts
+/dist/
+
 # Symbolication related
 app.*.symbols
 
