@@ -1,0 +1,179 @@
+# release.ps1 用法
+
+> 自动完成 Flutter Windows Release 构建 → 打包 → 打 Git tag → 推送 → GitHub / Gitee Releases 发布
+
+脚本路径：`scripts/release.ps1`（PowerShell，无需额外 CLI 工具，只用到 PowerShell 5 自带的 `Invoke-RestMethod` 和 HttpClient）。
+
+---
+
+## 前置条件
+
+| 条件 | 检查方式 |
+|------|----------|
+| 工作区干净 | `git status --porcelain` 无输出，脚本会自动拦截脏工作区 |
+| VS C++ 工具链 | `flutter doctor` 里 `Visual Studio - develop Windows apps` 勾号 |
+| GitHub 或 Gitee Token | 见下 |
+| origin 已配置 | `git remote -v` 指向 `github.com/...` 或 `gitee.com/...` |
+
+### Token
+
+```powershell
+# GitHub
+$env:GITHUB_TOKEN = "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+# 需要 scope: repo  或  public_repo
+
+# Gitee
+$env:GITEE_TOKEN = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+# 需要 scope: projects + user_info
+```
+
+脚本根据 `git remote get-url origin` 自动识别平台，只读取对应环境变量。
+
+---
+
+## 基本用法
+
+```powershell
+# 0. 设置 token（新开的 PowerShell 会话里只影响当前窗口）
+$env:GITHUB_TOKEN = "ghp_xxx"
+
+# 1. 先 DryRun：验证构建、打包、tag 都没问题（最推荐的安全步骤）
+.\scripts\release.ps1 -DryRun -Version 0.2.0
+
+# 2. 正式发布：构建 + 推送 tag + 上传 Release
+.\scripts\release.ps1 -Version 0.2.0 -Note "Release v0.2.0"
+```
+
+Tag 固定命名为 `v<Version>`（带 v 前缀），annotated tag 内容自动包含：
+
+- Release note
+- zip 文件名、大小、sha256
+
+---
+
+## 参数详解
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `-Version` | string | 否 | 版本号（如 `0.2.0`）。不传则从 `pubspec.yaml` 的 `version:` 自动读取，去掉 `+build` 后缀 |
+| `-Note` | string | 否 | Release 说明，支持 Markdown。默认 `"Release v<Version>"` |
+| `-DryRun` | switch | 否 | **只构建 + 打包 + 打本地 tag**，不推送、不上传。发布前务必跑一次 |
+| `-SkipBuild` | switch | 否 | 跳过 `flutter build`，复用现有 `build/windows/x64/runner/Release` 目录重新打包/tag/upload |
+
+### 参数组合示例
+
+```powershell
+# 最简 DryRun（版本自动从 pubspec.yaml 取）
+.\scripts\release.ps1 -DryRun
+
+# 指定版本 + 自定义说明
+.\scripts\release.ps1 -Version 0.2.1 -Note "修复浅色模式下标题栏按钮不可见的问题"
+
+# 跳过构建：上次已经跑过 flutter build，直接重新发布
+.\scripts\release.ps1 -SkipBuild -Version 0.2.0
+
+# 跳过构建 + DryRun
+.\scripts\release.ps1 -SkipBuild -DryRun
+```
+
+---
+
+## 脚本执行流程
+
+```
+┌─ 1. 校验 ─────────────────────────────────────┐
+│  · 工作区 git status                            │
+│  · 版本号（pubspec.yaml 或 -Version）            │
+│  · tag 是否已存在                                 │
+└─────────────────┬──────────────────────────────┘
+                  ▼
+┌─ 2. 构建 ─────────────────────────────────────┐
+│  flutter build windows --release                │
+│  （-SkipBuild 时跳过）                          │
+└─────────────────┬──────────────────────────────┘
+                  ▼
+┌─ 3. 打包 ─────────────────────────────────────┐
+│  build/windows/x64/runner/Release/*            │
+│      → dist/adb-tools-windows-0.2.0.zip        │
+│  输出 sha256                                    │
+└─────────────────┬──────────────────────────────┘
+                  ▼
+┌─ 4. Tag ──────────────────────────────────────┐
+│  git tag -a v0.2.0 -m "..."                    │
+└─────────────────┬──────────────────────────────┘
+                  ▼
+            DryRun? ──Yes──▶ 结束（不推送不上传）
+                  │
+                 No
+                  ▼
+┌─ 5. 推送 ─────────────────────────────────────┐
+│  git push origin v0.2.0                         │
+└─────────────────┬──────────────────────────────┘
+                  ▼
+┌─ 6. 创建 Release ─────────────────────────────┐
+│  识别 origin → GitHub API / Gitee API            │
+│  POST /repos/{owner}/{repo}/releases            │
+└─────────────────┬──────────────────────────────┘
+                  ▼
+┌─ 7. 上传资产 ─────────────────────────────────┐
+│  zip → Release assets                           │
+└─────────────────┬──────────────────────────────┘
+                  ▼
+              完成 ✅
+```
+
+---
+
+## 输出样例（DryRun）
+
+```
+==> Check working tree...
+    Worktree clean
+    Version=0.2.0  Tag=v0.2.0
+==> Skip build (-SkipBuild)
+==> Create zip package...
+    Artifact = adb-tools-windows-0.2.0.zip  48 MB  sha256=7b3e943f...
+==> Create annotated tag v0.2.0
+    Tag created locally
+    [warn] -DryRun: skip push and release upload
+
+Artifact:
+  FullName : D:\...\dist\adb-tools-windows-0.2.0.zip
+  Length   : 50331648
+
+Next steps:
+  git push origin v0.2.0
+  Set GITHUB_TOKEN or GITEE_TOKEN and rerun WITHOUT -DryRun
+```
+
+---
+
+## 常见错误
+
+| 报错 | 原因 | 处理 |
+|------|------|------|
+| `Dirty worktree - commit or stash first` | 有未提交改动 | 提交或 `git stash` 后再跑 |
+| `Tag vX.Y.Z already exists` | 本地 tag 已存在 | `git tag -d vX.Y.Z` 删掉旧 tag；如已 push 过需 `git push origin vX.Y.Z -f` |
+| `flutter build failed (非零)` | 构建失败 | `flutter doctor` 检查 C++ 工具链；若指向旧 VS 路径，删 `build/windows` 重跑 |
+| `Unknown origin URL: ...` | origin 不是 github.com / gitee.com | `git remote set-url origin https://github.com/xxx/xxx.git` |
+| `Environment variable GITHUB_TOKEN is required` | token 未设置 | 当前 PowerShell 里重新 `$env:GITHUB_TOKEN = "..."` |
+| `Upload asset failed: 403` | token scope 不够 | GitHub 用 `repo` 或 `public_repo`；Gitee 用 `projects + user_info` |
+| 上次 DryRun 的 tag 没删 | 手动清理 | `git tag -d vX.Y.Z`；`Remove-Item -Recurse -Force dist` |
+
+---
+
+## 产物位置
+
+| 类型 | 路径 |
+|------|------|
+| Release exe 目录 | `build/windows/x64/runner/Release/` |
+| Zip 包（脚本输出） | `dist/adb-tools-windows-<version>.zip` |
+| Git tag | `v<Version>`（带 v 前缀） |
+
+注意：`dist/` 是临时产物，脚本**不会**自动清理（DryRun 后请手动 `Remove-Item -Recurse -Force dist`）。`build/` 在 `.gitignore` 里。
+
+---
+
+## 编码说明
+
+脚本本身用纯 ASCII 编写，规避 PowerShell 5 在非 UTF-8 环境下解析中文字符串出错的问题。运行时输出全为英文。用户传入的 `-Note` 参数可以包含中文，会原样写进 tag message 和 Release body。
