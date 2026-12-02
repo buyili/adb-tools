@@ -1,0 +1,70 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "flutter run [Windows Debug]",
+            "type": "shell",
+            "command": "flutter",
+            "args": ["run", "-d", "windows", "--debug"],
+            "isBackground": true,
+            "problemMatcher": "$flutter",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared",
+                "showReuseMessage": false
+            }
+        },
+        {
+            "label": "flutter run [Windows Profile]",
+            "type": "shell",
+            "command": "flutter",
+            "args": ["run", "-d", "windows", "--profile"],
+            "isBackground": true,
+            "problemMatcher": "$flutter",
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared",
+                "showReuseMessage": false
+            }
+        },
+        {
+            "label": "flutter run [Windows Release]",
+            "type": "shell",
+            "command": "flutter",
+            "args": ["run", "-d", "windows", "--release"],
+            "isBackground": true,
+            "problemMatcher": "$flutter",
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared",
+                "showReuseMessage": false
+            }
+        },
+        {
+            "label": "flutter build [Windows Release]",
+            "type": "shell",
+            "command": "flutter",
+            "args": ["build", "windows", "--release"],
+            "problemMatcher": "$flutter",
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            }
+        },
+        {
+            "label": "flutter clean",
+            "type": "shell",
+            "command": "flutter",
+            "args": ["clean"],
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            }
+        }
+    ]
+}

@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:adb_tools/db/db.dart';
 import 'package:adb_tools/pages/man_page/left_side.dart';
 import 'package:adb_tools/pages/man_page/right_side.dart';
 import 'package:adb_tools/providers/device_list_provider.dart';
+import 'package:adb_tools/utils/changelog.dart';
 import 'package:adb_tools/utils/dialog_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -75,7 +77,7 @@ class _MainPageState extends ConsumerState<MainPage> {
   }
 }
 
-/// 右下角显示版本号，点击弹出 AboutDialog。
+/// 右下角显示版本号，点击弹出关于对话框 + 发布历史。
 class _VersionChip extends StatefulWidget {
   @override
   State<_VersionChip> createState() => _VersionChipState();
@@ -99,12 +101,7 @@ class _VersionChipState extends State<_VersionChip> {
         final v = snapshot.data?.version ?? '…';
         return InkWell(
           borderRadius: BorderRadius.circular(4),
-          onTap: () => showAboutDialog(
-            context: context,
-            applicationName: 'ADB Tools',
-            applicationVersion: v,
-            applicationLegalese: '© ${DateTime.now().year}',
-          ),
+          onTap: () => _showAbout(context, v),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             child: Text(
@@ -114,6 +111,94 @@ class _VersionChipState extends State<_VersionChip> {
           ),
         );
       },
+    );
+  }
+
+  static void _showAbout(BuildContext context, String currentVersion) {
+    const repoUrl = 'https://github.com/buyili/adb-tools';
+    showDialog(
+      context: context,
+      builder: (ctx) => AboutDialog(
+        applicationName: 'ADB Tools',
+        applicationVersion: currentVersion,
+        applicationLegalese: '© ${DateTime.now().year}',
+        children: [
+          const SizedBox(height: 8),
+          const Divider(),
+          const SizedBox(height: 4),
+          Text(
+            '发布历史',
+            style: Theme.of(ctx).textTheme.titleSmall,
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            width: 420,
+            height: 280,
+            child: ListView.separated(
+              shrinkWrap: true,
+              itemCount: kReleaseHistory.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              itemBuilder: (_, i) => _ReleaseCard(kReleaseHistory[i]),
+            ),
+          ),
+          const SizedBox(height: 4),
+          TextButton.icon(
+            onPressed: () => _openUrl('$repoUrl/releases'),
+            icon: const Icon(Icons.open_in_new, size: 16),
+            label: const Text('在浏览器中查看全部 Releases'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static Future<void> _openUrl(String url) async {
+    // Windows 下用系统默认浏览器打开，零依赖。
+    await Process.run('cmd', ['/c', 'start', '', url]);
+  }
+}
+
+class _ReleaseCard extends StatelessWidget {
+  final ReleaseEntry entry;
+  const _ReleaseCard(this.entry);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final date = '${entry.date.year}-${entry.date.month.toString().padLeft(2, '0')}-${entry.date.day.toString().padLeft(2, '0')}';
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text('v${entry.version}', style: theme.textTheme.titleSmall),
+              const SizedBox(width: 8),
+              Text(date, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(entry.summary, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
+          const SizedBox(height: 4),
+          ...entry.changes.map(
+            (c) => Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('• ', style: theme.textTheme.bodySmall),
+                  Expanded(child: Text(c, style: theme.textTheme.bodySmall)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
