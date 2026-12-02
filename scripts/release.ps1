@@ -1,0 +1,221 @@
+<#
+.SYNOPSIS
+  Build Flutter Windows release and publish to GitHub / Gitee Releases.
+
+.DESCRIPTION
+  flutter build windows --release -> zip -> git tag -> push -> create Release via API.
+  Auto-detects GitHub vs Gitee from origin URL.
+
+.PARAMETER Version
+  Explicit version (e.g. 0.2.0). If omitted, reads from pubspec.yaml.
+
+.PARAMETER Note
+  Release notes (Markdown).
+
+.PARAMETER DryRun
+  Build + zip + local tag only; do NOT push or upload.
+
+.PARAMETER SkipBuild
+  Skip flutter build; reuse existing build/windows/x64/runner/Release.
+
+.EXAMPLE
+  ./scripts/release.ps1 -Version 0.2.0 -Note "Add install APK action"
+  ./scripts/release.ps1 -DryRun
+#>
+
+param(
+    [string]$Version,
+    [string]$Note,
+    [switch]$DryRun,
+    [switch]$SkipBuild
+)
+
+$ErrorActionPreference = 'Stop'
+$RepoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
+Set-Location $RepoRoot
+
+function Info  { param([string]$m) Write-Host "==> $m" -ForegroundColor Cyan }
+function Ok    { param([string]$m) Write-Host "    $m" -ForegroundColor Green }
+function Warn  { param([string]$m) Write-Host "    [warn] $m" -ForegroundColor Yellow }
+function Fail  { param([string]$m) Write-Host "    [FAIL] $m" -ForegroundColor Red; exit 1 }
+
+# ── 1. Sanity: clean worktree ────────────────────────────────────────────
+Info "Check working tree..."
+$gitStatus = git status --porcelain 2>&1
+if ($LASTEXITCODE -ne 0) { Fail "git not available" }
+if ($gitStatus) { Fail "Dirty worktree - commit or stash first:`n$gitStatus" }
+Ok "Worktree clean"
+
+# ── 2. Resolve version ───────────────────────────────────────────────────
+if (-not $Version) {
+    $pubspec = Join-Path $RepoRoot 'pubspec.yaml'
+    if (Test-Path $pubspec) {
+        $m = Select-String -Path $pubspec -Pattern '^version:\s*([\w.\-+]+)' | Select-Object -First 1
+        if ($m) { $Version = $m.Matches[0].Groups[1].Value.Split('+')[0] }
+    }
+}
+if (-not $Version) { $Version = Read-Host "Version (e.g. 0.2.0)" }
+if (-not $Version) { Fail "Version is empty" }
+$Tag = "v$Version"
+Ok "Version=$Version  Tag=$Tag"
+
+if (git tag -l $Tag) { Fail "Tag $Tag already exists" }
+
+if (-not $Note) { $Note = "Release v$Version" }
+
+# ── 3. Paths ─────────────────────────────────────────────────────────────
+$ReleaseDir = Join-Path $RepoRoot 'build\windows\x64\runner\Release'
+$DistDir    = Join-Path $RepoRoot 'dist'
+$ExeName    = 'ADBTools.exe'
+$ZipName    = "adb-tools-windows-$Version.zip"
+$ZipPath    = Join-Path $DistDir $ZipName
+
+# ── 4. Flutter release build ──────────────────────────────────────────────
+if ($SkipBuild) {
+    Info "Skip build (-SkipBuild)"
+    if (-not (Test-Path (Join-Path $ReleaseDir $ExeName))) {
+        Fail "No release dir: $ReleaseDir"
+    }
+} else {
+    Info "flutter build windows --release"
+    $env:FLUTTER_SUPPRESS_ANALYTICS = 'true'
+    & flutter --no-version-check build windows --release
+    if ($LASTEXITCODE -ne 0) { Fail "flutter build failed ($LASTEXITCODE)" }
+}
+
+# ── 5. Zip ────────────────────────────────────────────────────────────────
+Info "Create zip package..."
+New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
+if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
+Compress-Archive -Path (Join-Path $ReleaseDir '*') -DestinationPath $ZipPath -Force
+$sha    = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLower()
+$sizeMB = [math]::Round((Get-Item $ZipPath).Length / 1MB, 2)
+$sizeText = "$sizeMB MB"
+Ok "Artifact = $ZipName  $sizeText  sha256=$sha"
+
+# ── 6. Local git tag ──────────────────────────────────────────────────────
+Info "Create annotated tag $Tag"
+$tagMsg = @"
+Release $Tag
+
+$Note
+
+Assets:
+  - $ZipName  (sha256: $sha)
+"@
+git tag -a $Tag -m $tagMsg
+if ($LASTEXITCODE -ne 0) { Fail "git tag failed" }
+Ok "Tag created locally"
+
+if ($DryRun) {
+    Warn "-DryRun: skip push and release upload"
+    Write-Host ""
+    Write-Host "Artifact:" -ForegroundColor Cyan
+    Get-Item $ZipPath | Select-Object FullName, Length
+    Write-Host ""
+    Write-Host "Next steps:" -ForegroundColor Cyan
+    Write-Host "  git push origin $Tag"
+    Write-Host "  Set GITHUB_TOKEN or GITEE_TOKEN and rerun WITHOUT -DryRun"
+    exit 0
+}
+
+# ── 7. Push tag ───────────────────────────────────────────────────────────
+Info "Push tag to origin..."
+git push origin $Tag
+if ($LASTEXITCODE -ne 0) { Fail "git push origin $Tag failed" }
+Ok "Tag pushed"
+
+# ── 8. Detect platform (GitHub / Gitee) from origin URL ─────────────────
+$originUrl = (git remote get-url origin 2>$null).Trim()
+$platform  = $null
+$owner     = $null
+$repo      = $null
+
+if ($originUrl -match 'github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?$') {
+    $platform = 'github'; $owner = $Matches[1]; $repo = $Matches[2]
+} elseif ($originUrl -match 'gitee\.com[:/]([^/]+)/([^/]+?)(?:\.git)?$') {
+    $platform = 'gitee'; $owner = $Matches[1]; $repo = $Matches[2]
+}
+
+if (-not $platform) {
+    Fail "Unknown origin URL: $originUrl (only github.com / gitee.com supported)"
+}
+Ok "Platform=$platform  Repo=$owner/$repo"
+
+# ── 9. Auth token ─────────────────────────────────────────────────────────
+$token = if ($platform -eq 'github') { $env:GITHUB_TOKEN } else { $env:GITEE_TOKEN }
+if (-not $token) {
+    $envName = if ($platform -eq 'github') { 'GITHUB_TOKEN' } else { 'GITEE_TOKEN' }
+    Fail "Environment variable $envName is required"
+}
+
+# ── 10. Create Release + upload asset ────────────────────────────────────
+$headers = @{ Authorization = "Bearer $token"; 'User-Agent' = 'adb-tools-release' }
+
+if ($platform -eq 'github') {
+    $api      = "https://api.github.com/repos/$owner/$repo/releases"
+    $zipBytes = [System.IO.File]::ReadAllBytes($ZipPath)
+
+    Info "Create GitHub Release $Tag..."
+    $body = @{ tag_name = $Tag; name = "Release $Tag"; body = $Note; draft = $false; prerelease = $false } | ConvertTo-Json
+    try {
+        $rel = Invoke-RestMethod -Method Post -Uri $api -Headers $headers -ContentType 'application/json' -Body $body
+    } catch {
+        Fail "Create release failed: $($_.Exception.Message)`n$($_.ErrorDetails.Message)"
+    }
+    $uploadUrl = ($rel.upload_url -replace '\{.*', "?name=$ZipName")
+
+    Info "Upload asset $ZipName..."
+    $ghHeaders = @{ Authorization = "Bearer $token"; 'Content-Type' = 'application/zip' }
+    try {
+        Invoke-RestMethod -Method Post -Uri $uploadUrl -Headers $ghHeaders -Body $zipBytes | Out-Null
+    } catch {
+        Fail "Upload asset failed: $($_.Exception.Message)`n$($_.ErrorDetails.Message)"
+    }
+    Ok "Published: $($rel.html_url)"
+
+} else {
+    # Gitee
+    $api = "https://gitee.com/api/v5/repos/$owner/$repo/releases"
+    Info "Create Gitee Release $Tag..."
+    $createBody = @{
+        access_token = $token
+        tag_name     = $Tag
+        name         = "Release $Tag"
+        body         = $Note
+        draft        = $false
+        prerelease   = $false
+        target_commitish = 'main'
+    }
+    try {
+        $rel = Invoke-RestMethod -Method Post -Uri $api -Body $createBody
+    } catch {
+        Fail "Create release failed: $($_.Exception.Message)`n$($_.ErrorDetails.Message)"
+    }
+    $releaseId = $rel.id
+    $uploadApi = "https://gitee.com/api/v5/repos/$owner/$repo/releases/$releaseId/attach_files"
+
+    Info "Upload asset $ZipName..."
+    Add-Type -AssemblyName System.Net.Http
+    $client = [System.Net.Http.HttpClient]::new()
+    $form   = [System.Net.Http.MultipartFormDataContent]::new()
+    $form.Add([System.Net.Http.StringContent]::new($token), 'access_token')
+    $form.Add([System.Net.Http.StringContent]::new($ZipName), 'name')
+    $fileContent = [System.Net.Http.ByteArrayContent]::new([System.IO.File]::ReadAllBytes($ZipPath))
+    $fileContent.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/zip')
+    $form.Add($fileContent, 'file', $ZipName)
+    try {
+        $resp = $client.PostAsync($uploadApi, $form).GetAwaiter().GetResult()
+        if (-not $resp.IsSuccessStatusCode) {
+            Fail "Upload asset failed: $($resp.StatusCode) $($resp.Content.ReadAsStringAsync().Result)"
+        }
+    } finally { $client.Dispose() }
+    Ok "Published: $($rel.html_url)"
+}
+
+Write-Host ""
+Write-Host "=== Done ===" -ForegroundColor Green
+Write-Host "  Version    $Version"
+Write-Host "  Tag        $Tag"
+Write-Host "  Artifact   dist/$ZipName  ($sizeText, sha256=$sha)"
+Write-Host "  Remote     origin ($platform)"
