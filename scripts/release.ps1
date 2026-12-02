@@ -150,13 +150,7 @@ if ($DryRun) {
     exit 0
 }
 
-# ── 7. Push tag ───────────────────────────────────────────────────────────
-Info "Push tag to origin..."
-git push origin $Tag
-if ($LASTEXITCODE -ne 0) { Fail "git push origin $Tag failed" }
-Ok "Tag pushed"
-
-# ── 8. Detect platform (GitHub / Gitee) from origin URL ─────────────────
+# ── 7. Detect platform (GitHub / Gitee) from origin URL ─────────────────
 $originUrl = (git remote get-url origin 2>$null).Trim()
 $platform  = $null
 $owner     = $null
@@ -173,7 +167,7 @@ if (-not $platform) {
 }
 Ok "Platform=$platform  Repo=$owner/$repo"
 
-# ── 9. Auth token ─────────────────────────────────────────────────────────
+# ── 8. Auth token ─────────────────────────────────────────────────────────
 # Precedence: $env:XXX directly set > repo scripts/.release.env > user ~/.adb-tools/release.env
 $envKey = if ($platform -eq 'github') { 'GITHUB_TOKEN' } else { 'GITEE_TOKEN' }
 $token  = if (Test-Path "Env:$envKey") { [Environment]::GetEnvironmentVariable($envKey, 'Process') } else { $null }
@@ -181,6 +175,14 @@ if (-not $token -and $cfg.ContainsKey($envKey)) { $token = $cfg[$envKey] }
 if (-not $token) {
     Fail "Missing $envKey. Set it via env var, $repoEnvPath, or $userEnvPath"
 }
+
+# ── 9. Push tag (with Basic Auth so git can authenticate) ────────────────
+Info "Push tag to origin..."
+$pair = "x-access-token:$token"
+$b64  = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($pair))
+& git -c http.extraHeader="Authorization: Basic $b64" push origin $Tag
+if ($LASTEXITCODE -ne 0) { Fail "git push origin $Tag failed" }
+Ok "Tag pushed"
 
 # ── 10. Create Release + upload asset ────────────────────────────────────
 $headers = @{ Authorization = "Bearer $token"; 'User-Agent' = 'adb-tools-release' }
