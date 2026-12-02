@@ -86,6 +86,148 @@ class _MainPageState extends ConsumerState<MainPage> {
   }
 }
 
+/// 带动效的发布历史列表。
+///
+/// - 加载中：shimmer 骨架屏
+/// - 数据到达：卡片逐张淡入 + 上滑（staggered 入场）
+/// - 每张卡片 hover：微缩放 + shadow 加深
+class _AnimatedReleaseList extends StatefulWidget {
+  final Future<List<ReleaseEntry>?> future;
+  final List<ReleaseEntry> fallback;
+  const _AnimatedReleaseList({required this.future, required this.fallback});
+
+  @override
+  State<_AnimatedReleaseList> createState() => _AnimatedReleaseListState();
+}
+
+class _AnimatedReleaseListState extends State<_AnimatedReleaseList>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _shimmerCtrl;
+  final _listKey = GlobalKey<AnimatedListState>();
+  final List<ReleaseEntry> _items = [];
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _shimmerCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    )..repeat();
+    widget.future.then((data) {
+      if (!mounted) return;
+      final entries = data ?? widget.fallback;
+      setState(() => _loaded = true);
+      // 逐张插入 AnimatedList，触发入场动画
+      for (var i = 0; i < entries.length; i++) {
+        Future.delayed(Duration(milliseconds: 70 * i), () {
+          if (!mounted) return;
+          _items.add(entries[i]);
+          final state = _listKey.currentState;
+          if (state != null) {
+            state.insertItem(_items.length - 1, duration: const Duration(milliseconds: 400));
+          } else {
+            setState(() {});
+          }
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _shimmerCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_loaded) {
+      return _ShimmerSkeleton(controller: _shimmerCtrl);
+    }
+    return AnimatedList(
+      key: _listKey,
+      initialItemCount: _items.length,
+      itemBuilder: (context, index, animation) {
+        return _FadeSlideTransition(
+          animation: animation,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: _ReleaseCard(_items[index]),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 入场动画：淡入 + 轻微上滑。
+class _FadeSlideTransition extends StatelessWidget {
+  final Animation<double> animation;
+  final Widget child;
+  const _FadeSlideTransition({required this.animation, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0, 0.2),
+          end: Offset.zero,
+        ).animate(curved),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Shimmer 骨架屏（加载态）。
+class _ShimmerSkeleton extends StatelessWidget {
+  final AnimationController controller;
+  const _ShimmerSkeleton({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final base = Theme.of(context).colorScheme.surfaceContainerHighest;
+    final highlight = Theme.of(context).colorScheme.surface;
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, child) {
+        final t = controller.value;
+        return ShaderMask(
+          blendMode: BlendMode.srcATop,
+          shaderCallback: (bounds) {
+            return LinearGradient(
+              colors: [base, highlight, base],
+              stops: const [0.0, 0.5, 1.0],
+              begin: Alignment(-1.0 + 2.0 * t, 0),
+              end: Alignment(-0.6 + 2.0 * t, 0),
+            ).createShader(bounds);
+          },
+          child: child!,
+        );
+      },
+      child: Column(
+        children: List.generate(
+          4,
+          (_) => Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Container(
+              height: 62,
+              decoration: BoxDecoration(
+                color: base,
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 左下角退出按钮，点击弹出确认对话框。
 class _ExitButton extends StatelessWidget {
   @override
@@ -197,11 +339,9 @@ class _VersionChipState extends State<_VersionChip> {
           SizedBox(
             width: 420,
             height: 280,
-            child: ListView.separated(
-              shrinkWrap: true,
-              itemCount: kReleaseHistory.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
-              itemBuilder: (_, i) => _ReleaseCard(kReleaseHistory[i]),
+            child: _AnimatedReleaseList(
+              future: ChangelogFetcher.fetchAll(),
+              fallback: kFallbackReleaseHistory,
             ),
           ),
           const SizedBox(height: 4),
@@ -300,46 +440,68 @@ class _VersionChipState extends State<_VersionChip> {
   }
 }
 
-class _ReleaseCard extends StatelessWidget {
+class _ReleaseCard extends StatefulWidget {
   final ReleaseEntry entry;
   const _ReleaseCard(this.entry);
 
   @override
+  State<_ReleaseCard> createState() => _ReleaseCardState();
+}
+
+class _ReleaseCardState extends State<_ReleaseCard> {
+  bool _hover = false;
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final date = '${entry.date.year}-${entry.date.month.toString().padLeft(2, '0')}-${entry.date.day.toString().padLeft(2, '0')}';
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Text('v${entry.version}', style: theme.textTheme.titleSmall),
-              const SizedBox(width: 8),
-              Text(date, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+    final date = '${widget.entry.date.year}-${widget.entry.date.month.toString().padLeft(2, '0')}-${widget.entry.date.day.toString().padLeft(2, '0')}';
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _VersionChipState._openUrl(widget.entry.url),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          transform: Matrix4.identity()..scale(_hover ? 1.02 : 1.0),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(8),
+            boxShadow: [
+              BoxShadow(
+                color: theme.colorScheme.shadow.withValues(alpha: _hover ? 0.12 : 0.04),
+                blurRadius: _hover ? 10 : 4,
+                offset: const Offset(0, 2),
+              ),
             ],
           ),
-          const SizedBox(height: 2),
-          Text(entry.summary, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
-          const SizedBox(height: 4),
-          ...entry.changes.map(
-            (c) => Padding(
-              padding: const EdgeInsets.only(bottom: 2),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 children: [
-                  Text('• ', style: theme.textTheme.bodySmall),
-                  Expanded(child: Text(c, style: theme.textTheme.bodySmall)),
+                  Text('v${widget.entry.version}', style: theme.textTheme.titleSmall),
+                  const SizedBox(width: 8),
+                  Text(date, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+                  const Spacer(),
+                  Icon(Icons.open_in_new, size: 14, color: theme.colorScheme.outline),
                 ],
               ),
-            ),
+              if (widget.entry.body != null && widget.entry.body!.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  widget.entry.body!.length > 180 ? '${widget.entry.body!.substring(0, 180)}…' : widget.entry.body!,
+                  style: theme.textTheme.bodySmall,
+                  maxLines: 4,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
