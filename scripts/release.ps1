@@ -110,11 +110,22 @@ if ($SkipBuild) {
     Info "flutter build windows --release"
     $env:FLUTTER_SUPPRESS_ANALYTICS = 'true'
     $flutterLog = Join-Path $env:TEMP "flutter_build_$(Get-Random).log"
-    & flutter --no-version-check build windows --release *> $flutterLog
-    $exit = $LASTEXITCODE
-    if ($exit -ne 0) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = "flutter.bat"
+    $psi.Arguments = "--no-version-check build windows --release"
+    $psi.WorkingDirectory = (Get-Location).Path
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError  = $true
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $stdout = $proc.StandardOutput.ReadToEnd()
+    $stderr = $proc.StandardError.ReadToEnd()
+    $proc.WaitForExit()
+    ($stdout + "`n" + $stderr) | Out-File $flutterLog -Encoding utf8
+    if ($proc.ExitCode -ne 0) {
         Get-Content $flutterLog | Select-Object -Last 20
-        Fail "flutter build failed (exit=$exit)"
+        Fail "flutter build failed (exit=$($proc.ExitCode))"
     }
 }
 
