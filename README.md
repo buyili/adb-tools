@@ -1,36 +1,79 @@
 # ADB Tools
 
-一个简单的 Adb 和 Scrcpy 图形化工具
+一个简单的 ADB 和 Scrcpy 图形化工具（Flutter Windows 桌面应用）。
 
-## 实现功能
+## 功能
 
-* [通过 wifi 连接安卓设备](https://developer.android.google.cn/tools/adb?hl=zh_cn#wireless-android11-command-line)，并保存连接过的设备 ip，下次可直接连接
-* 使用 [Scrcpy](https://github.com/Genymobile/scrcpy) 投屏安卓设备屏幕
-* 安装 apk 文件至已连接设备
-* 传输文件至已连接设备
-* 一键[启动 Shizuku](https://shizuku.rikka.app/zh-hans/guide/setup/#%E5%90%AF%E5%8A%A8-shizuku-3)
-* 收录常用 adb 命令，可一键执行。比如：adb shell vm size、adb shell getprop service.adb.tcp.port
+- 通过 Wi-Fi 连接安卓设备，自动保存已连接设备 IP，下次可一键重连
+- 使用 [Scrcpy](https://github.com/Genymobile/scrcpy) 投屏设备屏幕
+- 安装 APK 文件至已连接设备
+- 传输文件至已连接设备
+- 一键[启动 Shizuku](https://shizuku.rikka.app/zh-hans/guide/setup/)
+- 收录常用 adb 命令，可一键执行（`adb shell vm size`、`adb shell getprop service.adb.tcp.port` 等）
+- **浅 / 深 / 跟随系统** 三种主题，主题切换时同步更换标题栏亮度和窗口图标
+- 主界面右下角显示版本号，点击弹出关于对话框（含发布历史 + 一键远端版本检查）
 
 ## 开发环境
 
-- [adb](https://developer.android.com/tools/releases/platform-tools) Version: 1.0.41
-- [scrcpy](https://github.com/Genymobile/scrcpy) Version: [v3.2](https://github.com/Genymobile/scrcpy/releases/tag/v3.2)
+- Windows 10 / 11
+- [Flutter](https://docs.flutter.dev/get-started/install/windows) stable
+- Visual Studio 2022（勾选 **"使用 C++ 的桌面开发"** 工作负载）
+- [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)（adb）≥ 1.0.41
+- [Scrcpy](https://github.com/Genymobile/scrcpy) ≥ v3.2
+
+```powershell
+flutter doctor          # 确认 Windows 工具链就绪
+flutter pub get
+flutter run -d windows  # 或 VS Code Ctrl+Shift+B（tasks.json）
+```
+
+## 构建 Release
+
+```powershell
+flutter build windows --release
+# 产物：build/windows/x64/runner/Release/ADBTools.exe
+```
+
+## 一键发布（发版到 GitHub / Gitee）
+
+项目自带 `scripts/release.ps1`，一条命令完成构建 → 打包 → 打 tag → 推送 → 创建 Release + 上传资产。
+
+**前置：**
+
+1. 工作区干净（`git status` 无改动）
+2. Token（三级 fallback，任选其一）：
+   - 环境变量：`$env:GITHUB_TOKEN = "ghp_xxx"`
+   - 仓库级：`scripts/.release.env`（KEY=VALUE 格式，已 `.gitignore`）
+   - 用户级：`%USERPROFILE%\.adb-tools\release.env`
+3. 本机有 VS C++ 工具链（`flutter doctor` 全部勾号）
+
+**两步走：**
+
+```powershell
+# DryRun（只构建 + 打包 + 打本地 tag，不推送不上传）
+.\scripts\release.ps1 -DryRun -Version 0.3.0
+
+# 正式发布
+.\scripts\release.ps1 -Version 0.3.0 -Note "Release v0.3.0 - 更新说明"
+```
+
+脚本根据 `git remote get-url origin` 自动识别 GitHub / Gitee。详细参数和常见问题见 [scripts/release-usage.md](scripts/release-usage.md)。
 
 ## 软件截图
 
-### 主界面
-![img.png](.README_images/mainPage_light.png)
+### 主界面（浅色）
+![mainPage_light](.README_images/mainPage_light.png)
 
-![img.png](.README_images/mainPage_dark.png)
+### 主界面（深色）
+![mainPage_dark](.README_images/mainPage_dark.png)
 
-### 命令执行输出界面
+### 命令执行输出
+![cmd output](.README_images/img.png)
 
-![img.png](.README_images/img.png)
+## 项目由来
 
-## 随便聊聊
+最初为了解决每次电脑连接安卓设备时复杂的操作步骤：插数据线主机位置不便；Wi-Fi 连接又记不住 IP。灵感来源于 [ADB Wi-Fi](https://github.com/y-polek/ADB-Wi-Fi)（Android Studio 插件，会记住 Wi-Fi 连接过的设备 IP，下次直接点 Connect）。其他功能都是在使用过程中遇到的方便自己的操作，逐渐添加进来。
 
-这个项目最初是为了解决每次电脑连接安卓设备时复杂的操作步骤。每次电脑连接手机需要插数据线，主机位置很不方便插数据线；使用 Wifi 连接手机又记不到 ip 地址，又要到设置里找 ip 地址，然后打开命令行输入 ip 连接。
+## License
 
-灵感来源于[ADB Wi-Fi](https://github.com/y-polek/ADB-Wi-Fi)，这是一个 Android Studio 插件，它会记住通过 Wifi 连接过的设备 ip，下次连接直接点击 "Connect" 就好。
-
-其他功能都是后面在使用过程中，遇到的方便自己的操作，就添加到这个项目里。
+MIT
