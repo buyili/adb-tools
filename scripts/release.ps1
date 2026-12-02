@@ -216,20 +216,33 @@ if ($platform -eq 'github') {
     # Send UTF-8 bytes explicitly so the release notes survive intact.
     $json = @{ tag_name = $Tag; name = "Release $Tag"; body = $Note; draft = $false; prerelease = $false } | ConvertTo-Json
     $body = [Text.Encoding]::UTF8.GetBytes($json)
+    $rel = $null
     try {
         $rel = Invoke-RestMethod -Method Post -Uri $api -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $body
     } catch {
-        Fail "Create release failed: $($_.Exception.Message)`n$($_.ErrorDetails.Message)"
+        # 422 already_exists → find existing release and upload directly.
+        if ($_.Exception.Response -and $_.Exception.Response.StatusCode.value__ -eq 422) {
+            Warn "Release for $Tag already exists; uploading asset to existing release"
+            $existing = Invoke-RestMethod -Method Get -Uri "$api/tags/$Tag" -Headers $headers
+            $rel = $existing
+        } else {
+            Fail "Create release failed: $($_.Exception.Message)`n$($_.ErrorDetails.Message)"
+        }
     }
     $uploadUrl = ($rel.upload_url -replace '\{.*', "?name=$ZipName")
 
     Info "Upload asset $ZipName..."
-    $ghHeaders = @{ Authorization = "Bearer $token"; 'Content-Type' = 'application/zip' }
+    Add-Type -AssemblyName System.Net.Http
+    $ghClient = [System.Net.Http.HttpClient]::new()
+    $ghClient.DefaultRequestHeaders.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
     try {
-        Invoke-RestMethod -Method Post -Uri $uploadUrl -Headers $ghHeaders -Body $zipBytes | Out-Null
-    } catch {
-        Fail "Upload asset failed: $($_.Exception.Message)`n$($_.ErrorDetails.Message)"
-    }
+        $fileContent = [System.Net.Http.ByteArrayContent]::new($zipBytes)
+        $fileContent.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/zip')
+        $ghResp = $ghClient.PostAsync($uploadUrl, $fileContent).GetAwaiter().GetResult()
+        if (-not $ghResp.IsSuccessStatusCode) {
+            Fail "Upload asset failed: $($ghResp.StatusCode) $($ghResp.Content.ReadAsStringAsync().Result)"
+        }
+    } finally { $ghClient.Dispose() }
     Ok "Published: $($rel.html_url)"
 
 } else {
