@@ -86,6 +86,10 @@ void refreshDeviceList(WidgetRef ref, {bool printOutput = true}) async {
   final deviceListNotifier = ref.read(deviceListNotifierProvider);
   List<DeviceInfo> tempConnectedDevices =
       await ADBUtils.devices(printOutput: printOutput);
+
+  // 对已连接的设备获取友好的品牌和型号名称
+  await _enrichDeviceNames(tempConnectedDevices);
+
   deviceListNotifier.setConnectedDevices(tempConnectedDevices);
 
   var selectedDevice = ref.read(selectedDeviceProvider);
@@ -97,6 +101,43 @@ void refreshDeviceList(WidgetRef ref, {bool printOutput = true}) async {
   }
 
   _updateDbDevices(ref, tempConnectedDevices);
+}
+
+/// 为已连接的设备获取友好的品牌、marketname 和 model
+Future<void> _enrichDeviceNames(List<DeviceInfo> devices) async {
+  final connectedDevices =
+      devices.where((d) => d.connected).toList();
+  if (connectedDevices.isEmpty) return;
+
+  final results = await Future.wait(
+    connectedDevices.map((device) async {
+      try {
+        final (:brand, :marketName, :modelName) =
+            await ADBUtils.getDeviceBrandMarketAndModel(device.serialNumber);
+        return (
+          device: device,
+          brand: brand,
+          marketName: marketName,
+          modelName: modelName,
+        );
+      } catch (e) {
+        return (device: device, brand: null, marketName: null, modelName: null);
+      }
+    }),
+  );
+
+  for (final result in results) {
+    final device = result.device;
+    if (result.brand != null && result.brand!.isNotEmpty) {
+      device.brand = result.brand;
+    }
+    if (result.marketName != null && result.marketName!.isNotEmpty) {
+      device.marketName = result.marketName;
+    }
+    if (result.modelName != null && result.modelName!.isNotEmpty) {
+      device.model = result.modelName;
+    }
+  }
 }
 
 void _updateDbDevices(
@@ -116,7 +157,9 @@ void _updateDbDevices(
         ..product = onlineDevice.product
         ..model = onlineDevice.model
         ..device = onlineDevice.device
-        ..transportId = onlineDevice.transportId;
+        ..transportId = onlineDevice.transportId
+        ..brand = onlineDevice.brand
+        ..marketName = onlineDevice.marketName;
       needUpdate = true;
     } else if (onlineDevice.wifi) {
       var newDevice = Device()
@@ -124,7 +167,9 @@ void _updateDbDevices(
         ..product = onlineDevice.product
         ..model = onlineDevice.model
         ..device = onlineDevice.device
-        ..transportId = onlineDevice.transportId;
+        ..transportId = onlineDevice.transportId
+        ..brand = onlineDevice.brand
+        ..marketName = onlineDevice.marketName;
       dbDevices.add(newDevice);
       needUpdate = true;
     }

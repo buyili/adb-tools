@@ -165,11 +165,57 @@ class TileTitle extends StatelessWidget {
 
   const TileTitle({super.key, required this.device});
 
+  /// 构建友好的设备型号名称
+  /// 优先显示 brand + marketName（如 "Xiaomi Redmi K40S"），
+  /// 智能避免 brand 与 marketName/model 重复，
+  /// 逐层回退：brand+model → marketName → model → product-model
+  String _buildDeviceName() {
+    final brand = device.brand;
+    final marketName = device.marketName;
+    final model = device.model;
+    final product = device.product;
+
+    // 1. brand + marketName（最佳组合）
+    if (brand != null &&
+        brand.isNotEmpty &&
+        marketName != null &&
+        marketName.isNotEmpty) {
+      // 避免重复（如 marketName 已包含 brand）
+      if (marketName.toLowerCase().startsWith(brand.toLowerCase())) {
+        return marketName;
+      }
+      return '$brand $marketName';
+    }
+
+    // 2. brand + model
+    if (brand != null && brand.isNotEmpty && model != null && model.isNotEmpty) {
+      if (model.toLowerCase().startsWith(brand.toLowerCase())) {
+        return model;
+      }
+      return '$brand $model';
+    }
+
+    // 3. 单独 marketName
+    if (marketName != null && marketName.isNotEmpty) {
+      return marketName;
+    }
+
+    // 4. 单独 model
+    if (model != null && model.isNotEmpty) {
+      return model;
+    }
+
+    // 5. 回退到 product-model 格式
+    if (product != null && product.isNotEmpty) {
+      return model != null && model.isNotEmpty ? '$product-$model' : product;
+    }
+
+    return '';
+  }
+
   @override
   Widget build(BuildContext context) {
-    var deviceName = (device.product != null && device.product!.isNotEmpty)
-        ? '${device.product}-${device.model}'
-        : '';
+    var deviceName = _buildDeviceName();
     return Row(
       children: [
         SizedBox(

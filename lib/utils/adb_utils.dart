@@ -249,6 +249,46 @@ class ADBUtils {
       ..primaryCpuAbi = primaryCpuAbi!;
   }
 
+  /// 获取设备的品牌、市场名称和型号
+  /// ro.product.marketname 通常包含友好的市场名称（如 "Redmi K40S"）
+  /// ro.product.brand 包含品牌（如 "Xiaomi"）
+  /// 部分设备没有 marketname 属性，返回空字符串
+  static Future<({String? brand, String? marketName, String? modelName})>
+      getDeviceBrandMarketAndModel(String serialNumber) async {
+    final brandFuture = runCmd(
+      ['-s', serialNumber, 'shell', 'getprop', 'ro.product.brand'],
+      printOutput: false,
+    );
+    final marketFuture = runCmd(
+      ['-s', serialNumber, 'shell', 'getprop', 'ro.product.marketname'],
+      printOutput: false,
+    );
+    final modelFuture = runCmd(
+      ['-s', serialNumber, 'shell', 'getprop', 'ro.product.model'],
+      printOutput: false,
+    );
+
+    final brandResult = await brandFuture;
+    final marketResult = await marketFuture;
+    final modelResult = await modelFuture;
+
+    cmdPlus.close();
+
+    String brand = brandResult.output.trim();
+    String marketName = marketResult.output.trim();
+    String modelName = modelResult.output.trim();
+
+    String? finalBrand = brand.isEmpty ? null : brand;
+    String? finalMarketName = marketName.isEmpty ? null : marketName;
+    String? finalModelName = modelName.isEmpty ? null : modelName;
+
+    return (
+      brand: finalBrand,
+      marketName: finalMarketName,
+      modelName: finalModelName,
+    );
+  }
+
   /// 启动黑域
   static void startBrevent(String serialNumber) {
     var argsText =

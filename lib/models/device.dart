@@ -7,6 +7,8 @@ class Device {
   String? model;
   String? device;
   String? transportId;
+  String? brand;
+  String? marketName;
 
   Device({
     this.serialNumber = '',
@@ -14,6 +16,8 @@ class Device {
     this.model,
     this.device,
     this.transportId,
+    this.brand,
+    this.marketName,
   });
 
   Map<String, dynamic> toMap() {
@@ -23,6 +27,8 @@ class Device {
       'model': model,
       'device': device,
       'transportId': transportId,
+      'brand': brand,
+      'marketName': marketName,
     };
   }
 
@@ -33,6 +39,8 @@ class Device {
       model: map['model']?.toString(),
       device: map['device']?.toString(),
       transportId: map['transportId']?.toString(),
+      brand: map['brand']?.toString(),
+      marketName: map['marketName']?.toString(),
     );
   }
 
@@ -47,6 +55,8 @@ class Device {
     String? model,
     String? device,
     String? transportId,
+    String? brand,
+    String? marketName,
   }) {
     return Device(
       serialNumber: serialNumber ?? this.serialNumber,
@@ -54,12 +64,14 @@ class Device {
       model: model ?? this.model,
       device: device ?? this.device,
       transportId: transportId ?? this.transportId,
+      brand: brand ?? this.brand,
+      marketName: marketName ?? this.marketName,
     );
   }
 
   @override
   String toString() {
-    return 'Device{serialNumber: $serialNumber, product: $product, model: $model, device: $device, transportId: $transportId}';
+    return 'Device{serialNumber: $serialNumber, product: $product, model: $model, device: $device, transportId: $transportId, brand: $brand, marketName: $marketName}';
   }
 }
 
@@ -88,6 +100,8 @@ class DeviceInfo extends Device {
       ..model = device.model
       ..device = device.device
       ..transportId = device.transportId
+      ..brand = device.brand
+      ..marketName = device.marketName
       ..wifi = true
       ..isHistory = true;
   }
@@ -100,6 +114,8 @@ class DeviceInfo extends Device {
       ..model = model
       ..device = device
       ..transportId = transportId
+      ..brand = brand
+      ..marketName = marketName
       ..name = name
       ..wifi = wifi
       ..connected = connected
