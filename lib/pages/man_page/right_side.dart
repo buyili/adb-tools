@@ -8,6 +8,7 @@ import 'package:adb_tools/providers/config_provider.dart';
 import 'package:adb_tools/providers/device_list_provider.dart';
 import 'package:adb_tools/providers/output_text_model.dart';
 import 'package:adb_tools/models/command_example.dart';
+import 'package:adb_tools/models/device.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -33,8 +34,37 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
   @override
   void initState() {
     super.initState();
+    _textController.addListener(_onCommandChanged);
     _loadPrefs();
     _loadCommandExamples();
+  }
+
+  @override
+  void dispose() {
+    _textController.removeListener(_onCommandChanged);
+    _textController.dispose();
+    super.dispose();
+  }
+
+  void _onCommandChanged() {
+    setState(() {});
+  }
+
+  /// 构建命令预览字符串，与 _toggleExecute 执行逻辑一致
+  String _buildPreviewCommand(DeviceInfo? selectedDevice) {
+    final text = _textController.text.trim();
+    if (text.isEmpty) return '';
+
+    var command = text.replaceAll(RegExp('^adb'), '').replaceAll('\n', '');
+    var args = command.split(' ').where((arg) => arg.isNotEmpty).toList();
+
+    var previewArgs = <String>[];
+    if (selectedDevice != null) {
+      previewArgs.addAll(['-s', selectedDevice.serialNumber]);
+    }
+    previewArgs.addAll(args);
+
+    return 'adb ${previewArgs.join(' ')}';
   }
 
   void _loadPrefs() async {
@@ -129,6 +159,55 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
           ),
           controller: _textController,
         ),
+        // 命令预览
+        () {
+          final selectedDevice = ref.watch(selectedDeviceProvider);
+          final preview = _buildPreviewCommand(selectedDevice);
+          if (preview.isEmpty) return const SizedBox.shrink();
+          final colorScheme = Theme.of(context).colorScheme;
+          return Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(top: 4.0),
+            padding:
+                const EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0),
+            decoration: BoxDecoration(
+              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+              borderRadius: BorderRadius.circular(8.0),
+              border: Border.all(
+                color: colorScheme.outlineVariant,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.terminal_rounded,
+                        size: 14, color: colorScheme.primary),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Preview',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  preview,
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }(),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

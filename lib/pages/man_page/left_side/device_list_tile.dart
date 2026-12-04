@@ -109,7 +109,7 @@ class DeviceListTile extends ConsumerWidget {
               ],
 
               if (device.connected) ...[
-                // button to disconnect
+                // button to start scrcpy
                 IconButton.outlined(
                   onPressed: () {
                     _onStartScrcpy(ref);
@@ -133,9 +133,12 @@ class DeviceListTile extends ConsumerWidget {
                 if (device.connected ||
                     DeviceState.offline.name == device.state) ...[
                   // button to disconnect
-                  IconButton.filled(
+                  IconButton.outlined(
                     onPressed: onDisconnect,
-                    icon: const Icon(Icons.link_off),
+                    icon: const Icon(
+                      Icons.link_off,
+                      color: Colors.red,
+                    ),
                   ),
 
                   const SizedBox(width: 8),
