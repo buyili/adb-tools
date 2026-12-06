@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:adb_tools/db/db.dart';
 import 'package:adb_tools/providers/app_provider.dart';
 import 'package:adb_tools/providers/theme_provider.dart';
-import 'package:adb_tools/utils/dialog_utils.dart';
 import 'package:adb_tools/utils/setup.dart';
 import 'package:cross_file/cross_file.dart';
 import 'package:flutter/foundation.dart';
@@ -19,6 +18,9 @@ import 'pages/main_page.dart';
 const int port = kDebugMode ? 6665 : 6666;
 
 ServerSocket? server;
+
+/// 启动时传入的文件路径（命令行参数），在主实例启动后消费。
+List<String> initialFiles = [];
 
 /// 浅色 / 深色主题各自使用的窗口图标（相对 flutter_assets）
 ///
@@ -50,7 +52,9 @@ Future<void> main(List<String> args) async {
     server = await ServerSocket.bind(InternetAddress.loopbackIPv4, port);
     isServer = true;
 
-    debugPrint("Socket 服务已启动，等待文件路径...");
+    // 保存主实例启动时的命令行参数，等 UI 层就绪后消费
+    initialFiles = args.toList();
+    debugPrint("Socket 服务已启动，初始文件: $initialFiles");
     // 监听函数在ProvideScope组件下_MainAppState中调用
   } catch (e) {
     isServer = false;
@@ -115,6 +119,10 @@ class MainApp extends ConsumerStatefulWidget {
 }
 
 class _MainAppState extends ConsumerState<MainApp> with WidgetsBindingObserver {
+  /// 持有 MaterialApp 内部的 navigator context，
+  /// 用于 toastification.show（需要 Directionality 存在的 context）。
+  final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
+
   @override
   void initState() {
     super.initState();
@@ -132,23 +140,71 @@ class _MainAppState extends ConsumerState<MainApp> with WidgetsBindingObserver {
           },
         )).listen((data) {
           debugPrint("收到文件路径: $data");
-          // 在这里处理接收到的文件路径，比如将文件保存到filesProvider中
-
-          var xfile = XFile(data);
-          var files = ref.read(filesProvider);
-          var index = files.indexWhere((file) => file.path == data);
-          if (index != -1) {
-            DialogUtils.showFileExsistDialog(xfile.name);
-            return;
-          }
-
-          ref.read(filesProvider.notifier).state = [...files, xfile];
+          // 先把窗口拉到前台（用户通过右键菜单触发时，窗口可能在后台）
+          _bringToFront();
+          _addFile(data);
         });
       });
     }
 
+    // 消费启动时的命令行参数（主实例首次启动时由 Shell 传入的文件）
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final path in initialFiles) {
+        debugPrint("启动参数: $path");
+        _addFile(path);
+      }
+      initialFiles.clear();
+    });
+
     // Initialize the setup
     SteupUtils.init();
+  }
+
+  /// 将窗口唤醒到前台（显示 + 聚焦）。
+  Future<void> _bringToFront() async {
+    try {
+      if (await windowManager.isMinimized()) {
+        await windowManager.restore();
+      }
+      await windowManager.show();
+      await windowManager.focus();
+    } catch (e) {
+      debugPrint("bringToFront 失败: $e");
+    }
+  }
+
+  /// 将文件添加到待安装列表，并通过 toast 提示结果。
+  void _addFile(String path) {
+    final xfile = XFile(path);
+    final files = ref.read(filesProvider);
+    final index = files.indexWhere((file) => file.path == path);
+    final navContext = _navKey.currentContext;
+    if (navContext == null) {
+      debugPrint('navContext 还未就绪，跳过 toast');
+    }
+    if (index != -1) {
+      if (navContext != null) {
+        toastification.show(
+          context: navContext,
+          title: Text('已存在：${xfile.name}'),
+          description: const Text('该文件已在待安装列表中'),
+          style: ToastificationStyle.minimal,
+          type: ToastificationType.warning,
+          autoCloseDuration: const Duration(seconds: 2),
+        );
+      }
+      return;
+    }
+    ref.read(filesProvider.notifier).state = [...files, xfile];
+    if (navContext != null) {
+      toastification.show(
+        context: navContext,
+        title: Text('已添加：${xfile.name}'),
+        style: ToastificationStyle.minimal,
+        type: ToastificationType.success,
+        autoCloseDuration: const Duration(seconds: 2),
+      );
+    }
   }
 
   @override
@@ -175,19 +231,22 @@ class _MainAppState extends ConsumerState<MainApp> with WidgetsBindingObserver {
       windowManager.setIcon(_resolveIcon(next));
     });
 
-    return ToastificationWrapper(
-      child: MaterialApp(
-        debugShowCheckedModeBanner: true,
-        themeMode: themeMode,
-        theme: ThemeData(
-          colorSchemeSeed: Colors.green,
-        ),
-        darkTheme: ThemeData(
-          colorSchemeSeed: Colors.green,
-          brightness: Brightness.dark,
-        ),
-        home: const MainPage(),
+    return MaterialApp(
+      navigatorKey: _navKey,
+      debugShowCheckedModeBanner: true,
+      themeMode: themeMode,
+      theme: ThemeData(
+        colorSchemeSeed: Colors.green,
       ),
+      darkTheme: ThemeData(
+        colorSchemeSeed: Colors.green,
+        brightness: Brightness.dark,
+      ),
+      // ToastificationWrapper 放在 builder 里，确保 context 能找到
+      // Directionality（MaterialApp 提供），否则 toastification.show
+      // 会因为 Directionality.of 返回 null 而崩溃。
+      builder: (context, child) => ToastificationWrapper(child: child!),
+      home: const MainPage(),
     );
   }
 }
