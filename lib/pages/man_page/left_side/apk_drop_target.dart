@@ -125,27 +125,43 @@ class _ApkDragTargetState extends ConsumerState<ApkDragTarget> {
                   runSpacing: 6,
                   alignment: WrapAlignment.end,
                   children: [
-                    FilledButton(
-                      onPressed: isSelectedDeviceAndFiles ? _toggleInstall : null,
-                      style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-                      child: const Text("Install"),
+                    Tooltip(
+                      message: isSelectedDeviceAndFiles
+                          ? '安装列表中所有文件'
+                          : '请先选择设备并添加文件',
+                      child: FilledButton(
+                        onPressed: isSelectedDeviceAndFiles ? _toggleInstall : null,
+                        style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                        child: const Text("Install"),
+                      ),
                     ),
-                    FilledButton(
-                      onPressed:
-                          isSelectedDeviceAndFiles ? _togglePushFiles : null,
-                      style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-                      child: const Text("Push"),
+                    Tooltip(
+                      message: isSelectedDeviceAndFiles
+                          ? '推送列表中所有文件'
+                          : '请先选择设备并添加文件',
+                      child: FilledButton(
+                        onPressed:
+                            isSelectedDeviceAndFiles ? _togglePushFiles : null,
+                        style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                        child: const Text("Push"),
+                      ),
                     ),
-                    FilledButton(
-                      onPressed: (list.isNotEmpty) ? _toggleClearAll : null,
-                      style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-                      child: const Text("Clear All"),
+                    Tooltip(
+                      message: (list.isNotEmpty) ? '清空文件列表' : '列表已空',
+                      child: FilledButton(
+                        onPressed: (list.isNotEmpty) ? _toggleClearAll : null,
+                        style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                        child: const Text("Clear All"),
+                      ),
                     ),
-                    OutlinedButton.icon(
-                      onPressed: _pickFiles,
-                      style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
-                      icon: const Icon(Icons.file_open, size: 16),
-                      label: const Text("选择文件"),
+                    Tooltip(
+                      message: '从本地选择文件添加到列表',
+                      child: OutlinedButton.icon(
+                        onPressed: _pickFiles,
+                        style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                        icon: const Icon(Icons.file_open, size: 16),
+                        label: const Text("选择文件"),
+                      ),
                     ),
                   ],
                 ),
@@ -171,6 +187,13 @@ class _ApkDragTargetState extends ConsumerState<ApkDragTarget> {
                       itemBuilder: (context, index) {
                         return FileListItem(
                           file: list[index],
+                          selectedDevice: selectedDevice,
+                          onInstall: isSelectedDevice != null
+                              ? () => ADBUtils.install(selectedDevice!, [list[index]])
+                              : null,
+                          onPush: isSelectedDevice != null
+                              ? () => ADBUtils.push(selectedDevice!, [list[index]])
+                              : null,
                           onDelete: () {
                             setState(() {
                               list.removeAt(index);
@@ -188,51 +211,66 @@ class _ApkDragTargetState extends ConsumerState<ApkDragTarget> {
 }
 
 class FileListItem extends StatelessWidget {
-  const FileListItem({super.key, required this.file, this.onDelete});
+  const FileListItem({
+    super.key,
+    required this.file,
+    this.selectedDevice,
+    this.onInstall,
+    this.onPush,
+    this.onDelete,
+  });
   final XFile file;
+  final dynamic selectedDevice;
+  final Function()? onInstall;
+  final Function()? onPush;
   final Function()? onDelete;
 
   @override
   Widget build(BuildContext context) {
+    final hasDevice = selectedDevice != null;
     return Padding(
-      padding: const EdgeInsets.only(left: 10.0, top: 8.0, right: 8),
+      padding: const EdgeInsets.only(left: 10.0, top: 4.0, bottom: 4.0, right: 8),
       child: Row(
         children: [
-          const Icon(Icons.android),
+          const Icon(Icons.insert_drive_file, size: 20),
           const SizedBox(width: 10),
           Expanded(
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        file.name,
-                        style: const TextStyle(
-                          fontSize: 16,
-                        ),
-                      ),
-                      Text(
-                        file.path,
-                        style: const TextStyle(
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
+                Text(
+                  file.name,
+                  style: const TextStyle(fontSize: 14),
+                  overflow: TextOverflow.ellipsis,
                 ),
-                IconButton(
-                  icon: const Icon(
-                    Icons.delete,
-                    color: Colors.red,
-                  ),
-                  onPressed: () {
-                    onDelete?.call();
-                  },
+                Text(
+                  file.path,
+                  style: const TextStyle(fontSize: 11),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
+          ),
+          Tooltip(
+            message: hasDevice ? 'Install' : '请先选择设备',
+            child: IconButton(
+              iconSize: 20,
+              onPressed: onInstall,
+              icon: const Icon(Icons.install_mobile),
+            ),
+          ),
+          Tooltip(
+            message: hasDevice ? 'Push' : '请先选择设备',
+            child: IconButton(
+              iconSize: 20,
+              onPressed: onPush,
+              icon: const Icon(Icons.upload_file),
+            ),
+          ),
+          IconButton(
+            iconSize: 20,
+            icon: const Icon(Icons.delete, color: Colors.red),
+            onPressed: onDelete,
           ),
         ],
       ),
