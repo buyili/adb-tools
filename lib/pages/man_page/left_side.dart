@@ -118,13 +118,19 @@ class _LeftSideState extends ConsumerState<LeftSide> {
         ),
 
         // device list
-        DeviceList(
-          onGetIpAndConnect: onGetIpAndConnect,
+        Expanded(
+          flex: 6,
+          child: DeviceList(
+            onGetIpAndConnect: onGetIpAndConnect,
+          ),
         ),
 
         const SizedBox(height: 10.0),
 
-        const ApkDragTarget(),
+        const Expanded(
+          flex: 4,
+          child: ApkDragTarget(),
+        ),
       ],
     );
   }

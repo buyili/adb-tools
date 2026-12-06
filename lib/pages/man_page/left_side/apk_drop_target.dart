@@ -153,31 +153,33 @@ class _ApkDragTargetState extends ConsumerState<ApkDragTarget> {
             ],
           ),
           const SizedBox(height: 10),
-          Container(
-            height: 150,
-            decoration: BoxDecoration(
-              border: Border.all(color: Colors.grey, width: 1),
-              borderRadius: const BorderRadius.all(Radius.circular(8.0)),
-              color: _dragging
-                  ? Colors.black26
-                  : Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
+          Expanded(
+            child: Container(
+              width: double.infinity,
+              decoration: BoxDecoration(
+                border: Border.all(color: Colors.grey, width: 1),
+                borderRadius: const BorderRadius.all(Radius.circular(8.0)),
+                color: _dragging
+                    ? Colors.black26
+                    : Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
+              ),
+              child: list.isEmpty
+                  ? const Center(
+                      child: Text("Drag and drop APK or other files here"))
+                  : ListView.builder(
+                      itemCount: list.length,
+                      itemBuilder: (context, index) {
+                        return FileListItem(
+                          file: list[index],
+                          onDelete: () {
+                            setState(() {
+                              list.removeAt(index);
+                            });
+                          },
+                        );
+                      },
+                    ),
             ),
-            child: list.isEmpty
-                ? const Center(
-                    child: Text("Drag and drop APK or other files here"))
-                : ListView.builder(
-                    itemCount: list.length,
-                    itemBuilder: (context, index) {
-                      return FileListItem(
-                        file: list[index],
-                        onDelete: () {
-                          setState(() {
-                            list.removeAt(index);
-                          });
-                        },
-                      );
-                    },
-                  ),
           ),
         ],
       ),

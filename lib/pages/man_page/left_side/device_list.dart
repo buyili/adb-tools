@@ -87,8 +87,7 @@ class _DeviceListState extends ConsumerState<DeviceList> {
     List<DeviceInfo> devices = ref.watch(deviceListNotifierProvider).allDevices;
     DeviceInfo? selectedDevice = ref.watch(selectedDeviceProvider);
 
-    return Expanded(
-      child: ListView.builder(
+    return ListView.builder(
         itemCount: devices.length,
         itemBuilder: (context, index) {
           var deviceItem = devices[index];
@@ -132,8 +131,7 @@ class _DeviceListState extends ConsumerState<DeviceList> {
             },
           );
         },
-      ),
-    );
+      );
   }
 }
 
