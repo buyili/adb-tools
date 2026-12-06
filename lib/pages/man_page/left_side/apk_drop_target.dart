@@ -41,24 +41,6 @@ class _ApkDragTargetState extends ConsumerState<ApkDragTarget> {
     ];
   }
 
-  // start shizuku
-  Future<void> _toggleStartShizuku() async {
-    var serialNumber = ref.read(selectedDeviceProvider)!.serialNumber;
-    var info = await ADBUtils.getShizukuPackageInfo(serialNumber);
-    if (int.parse(info.versionCode) < 1086) {
-      ADBUtils.startShizuku(serialNumber);
-      return;
-    }
-
-    ADBUtils.startShizuku2(serialNumber, info);
-  }
-
-  // start brevent
-  Future<void> _toggleStartBrevent() async {
-    var serialNumber = ref.read(selectedDeviceProvider)!.serialNumber;
-    ADBUtils.startBrevent(serialNumber);
-  }
-
   // install apk to device
   void _toggleInstall() {
     var list = ref.read(filesProvider);
@@ -137,41 +119,36 @@ class _ApkDragTargetState extends ConsumerState<ApkDragTarget> {
                   ),
                 ],
               ),
-              Row(
-                children: [
-                  const SizedBox(width: 10),
-                  FilledButton(
-                    onPressed: isSelectedDevice ? _toggleStartShizuku : null,
-                    child: const Text("Start Shizuku"),
-                  ),
-                  const SizedBox(width: 10),
-                  FilledButton(
-                    onPressed: isSelectedDevice ? _toggleStartBrevent : null,
-                    child: const Text("Start 黑域"),
-                  ),
-                  const SizedBox(width: 10),
-                  FilledButton(
-                    onPressed: isSelectedDeviceAndFiles ? _toggleInstall : null,
-                    child: const Text("Install"),
-                  ),
-                  const SizedBox(width: 10),
-                  FilledButton(
-                    onPressed:
-                        isSelectedDeviceAndFiles ? _togglePushFiles : null,
-                    child: const Text("Push"),
-                  ),
-                  const SizedBox(width: 16),
-                  FilledButton(
-                    onPressed: (list.isNotEmpty) ? _toggleClearAll : null,
-                    child: const Text("Clear All"),
-                  ),
-                  const SizedBox(width: 10),
-                  OutlinedButton.icon(
-                    onPressed: _pickFiles,
-                    icon: const Icon(Icons.file_open),
-                    label: const Text("选择文件"),
-                  ),
-                ],
+              Flexible(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    FilledButton(
+                      onPressed: isSelectedDeviceAndFiles ? _toggleInstall : null,
+                      style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                      child: const Text("Install"),
+                    ),
+                    FilledButton(
+                      onPressed:
+                          isSelectedDeviceAndFiles ? _togglePushFiles : null,
+                      style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                      child: const Text("Push"),
+                    ),
+                    FilledButton(
+                      onPressed: (list.isNotEmpty) ? _toggleClearAll : null,
+                      style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                      child: const Text("Clear All"),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _pickFiles,
+                      style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                      icon: const Icon(Icons.file_open, size: 16),
+                      label: const Text("选择文件"),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),

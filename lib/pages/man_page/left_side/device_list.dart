@@ -26,6 +26,21 @@ class _DeviceListState extends ConsumerState<DeviceList> {
     await ADBUtils.openTcpipPort(device.serialNumber);
   }
 
+  // start shizuku
+  void _onStartShizuku(DeviceInfo device) async {
+    final info = await ADBUtils.getShizukuPackageInfo(device.serialNumber);
+    if (int.parse(info.versionCode) < 1086) {
+      ADBUtils.startShizuku(device.serialNumber);
+      return;
+    }
+    ADBUtils.startShizuku2(device.serialNumber, info);
+  }
+
+  // start brevent (黑域)
+  void _onStartBrevent(DeviceInfo device) async {
+    ADBUtils.startBrevent(device.serialNumber);
+  }
+
   void _onSelect(DeviceInfo device) {
     var selectedDevice = ref.read(selectedDeviceProvider);
     if (selectedDevice == null) {
@@ -108,6 +123,12 @@ class _DeviceListState extends ConsumerState<DeviceList> {
             },
             onGetIpAndConnect: () {
               widget.onGetIpAndConnect(deviceItem);
+            },
+            onStartShizuku: () {
+              _onStartShizuku(deviceItem);
+            },
+            onStartBrevent: () {
+              _onStartBrevent(deviceItem);
             },
           );
         },

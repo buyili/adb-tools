@@ -14,6 +14,8 @@ class DeviceListTile extends ConsumerWidget {
   final Function()? onDisconnect;
   final Function()? onDelete;
   final Function()? onGetIpAndConnect;
+  final Function()? onStartShizuku;
+  final Function()? onStartBrevent;
   final bool isSelected;
 
   const DeviceListTile({
@@ -26,6 +28,8 @@ class DeviceListTile extends ConsumerWidget {
     required this.onDelete,
     this.isSelected = false,
     this.onGetIpAndConnect,
+    this.onStartShizuku,
+    this.onStartBrevent,
   });
 
   void _onStartScrcpy(WidgetRef ref) {
@@ -153,6 +157,42 @@ class DeviceListTile extends ConsumerWidget {
                     Icons.delete,
                     color: Colors.red,
                   ),
+                ),
+              ],
+
+              // 更多操作（Shizuku / 黑域）
+              if (device.connected) ...[
+                const SizedBox(width: 4),
+                PopupMenuButton<String>(
+                  tooltip: '更多',
+                  icon: const Icon(Icons.more_vert),
+                  padding: EdgeInsets.zero,
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(
+                      value: 'shizuku',
+                      child: ListTile(
+                        leading: Icon(Icons.security),
+                        title: Text('Start Shizuku'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'brevent',
+                      child: ListTile(
+                        leading: Icon(Icons.block),
+                        title: Text('Start 黑域'),
+                      ),
+                    ),
+                  ],
+                  onSelected: (value) {
+                    switch (value) {
+                      case 'shizuku':
+                        onStartShizuku?.call();
+                        break;
+                      case 'brevent':
+                        onStartBrevent?.call();
+                        break;
+                    }
+                  },
                 ),
               ]
             ],
