@@ -2,6 +2,7 @@ import 'package:adb_tools/providers/app_provider.dart';
 import 'package:adb_tools/utils/dialog_utils.dart';
 import 'package:cross_file/cross_file.dart';
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_picker/file_picker.dart' as fp;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -75,6 +76,32 @@ class _ApkDragTargetState extends ConsumerState<ApkDragTarget> {
     ref.read(filesProvider.notifier).state = [];
   }
 
+  // 弹出文件选择器，多选
+  Future<void> _pickFiles() async {
+    final result = await fp.FilePicker.pickFiles(allowMultiple: true);
+    if (result == null || result.files.isEmpty) return;
+    final existing = ref.read(filesProvider);
+    final newFiles = <XFile>[];
+    for (final file in result.files) {
+      if (file.path == null) continue;
+      final xfile = XFile(file.path!);
+      if (!existing.any((e) => e.path == xfile.path) &&
+          !newFiles.any((e) => e.path == xfile.path)) {
+        newFiles.add(xfile);
+      }
+    }
+    if (newFiles.isEmpty) {
+      if (mounted) {
+        DialogUtils.showInfoDialog(
+          "No new files selected",
+          "所选文件已在列表中",
+        );
+      }
+      return;
+    }
+    ref.read(filesProvider.notifier).state = [...existing, ...newFiles];
+  }
+
   @override
   Widget build(BuildContext context) {
     var selectedDevice = ref.watch(selectedDeviceProvider);
@@ -137,6 +164,12 @@ class _ApkDragTargetState extends ConsumerState<ApkDragTarget> {
                   FilledButton(
                     onPressed: (list.isNotEmpty) ? _toggleClearAll : null,
                     child: const Text("Clear All"),
+                  ),
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(
+                    onPressed: _pickFiles,
+                    icon: const Icon(Icons.file_open),
+                    label: const Text("选择文件"),
                   ),
                 ],
               ),
