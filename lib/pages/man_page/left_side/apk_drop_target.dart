@@ -180,24 +180,27 @@ class _ApkDragTargetState extends ConsumerState<ApkDragTarget> {
                     : Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
               ),
               child: list.isEmpty
-                  ? GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: _pickFiles,
-                      child: Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.add, size: 48, color: Colors.grey.shade500),
-                            const SizedBox(height: 8),
-                            Text(
-                              "Drag and drop files here",
-                              style: TextStyle(color: Colors.grey.shade600),
-                            ),
-                            Text(
-                              "or click to select",
-                              style: TextStyle(color: Colors.grey.shade600),
-                            ),
-                          ],
+                  ? MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _pickFiles,
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.add, size: 48, color: Colors.grey.shade500),
+                              const SizedBox(height: 8),
+                              Text(
+                                "Drag and drop files here",
+                                style: TextStyle(color: Colors.grey.shade600),
+                              ),
+                              Text(
+                                "or click to select",
+                                style: TextStyle(color: Colors.grey.shade600),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     )
