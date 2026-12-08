@@ -541,22 +541,35 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
           children: [
             Row(
               children: [
-                ElevatedButton(
-                  onPressed: _toggleShowDevices,
-                  child: const Text('Show Devices'),
+                Tooltip(
+                  message: 'Refresh the list of connected ADB devices',
+                  child: ElevatedButton(
+                    onPressed: _toggleShowDevices,
+                    child: const Text('Show Devices'),
+                  ),
                 ),
                 const SizedBox(width: 10.0),
-                ElevatedButton(
-                  onPressed: () {
-                    _toggleExecute(_textController.text);
-                  },
-                  child: const Text('Execute'),
+                Tooltip(
+                  message: _textController.text.trim().isEmpty
+                      ? 'Enter a command first'
+                      : 'Execute the previewed ADB command',
+                  child: ElevatedButton(
+                    onPressed: _textController.text.trim().isEmpty
+                        ? null
+                        : () {
+                            _toggleExecute(_textController.text);
+                          },
+                    child: const Text('Execute'),
+                  ),
                 ),
               ],
             ),
-            ElevatedButton(
-              onPressed: onClear,
-              child: const Text('Clear'),
+            Tooltip(
+              message: 'Clear all output text',
+              child: ElevatedButton(
+                onPressed: onClear,
+                child: const Text('Clear'),
+              ),
             ),
           ],
         ),
