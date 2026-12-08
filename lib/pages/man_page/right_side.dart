@@ -44,6 +44,7 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
   int _highlightIndex = -1;
   Timer? _debounce;
   OverlayEntry? _suggestionOverlay;
+  bool _suppressSuggestionRefresh = false;
 
   // 已安装包名缓存（按设备序列号）
   List<String> _installedPackages = const <String>[];
@@ -77,6 +78,8 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
   void _onCommandChanged() {
     // preview 需要立即跟随输入刷新
     setState(() {});
+    // 点击补全项后禁止自动弹出新补全提示，直到用户继续输入
+    if (_suppressSuggestionRefresh) return;
     // 补全候选做防抖，避免每次按键都全量过滤
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 200), _refreshSuggestions);
@@ -311,6 +314,8 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
         newText = parts.join(' ');
       }
     }
+    _suppressSuggestionRefresh = true;
+    _debounce?.cancel();
     _textController.value = TextEditingValue(
       text: newText,
       selection: TextSelection.collapsed(offset: newText.length),
@@ -320,6 +325,10 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    // 用户手动按键后恢复正常补全
+    if (_suppressSuggestionRefresh) {
+      _suppressSuggestionRefresh = false;
+    }
     final overlayVisible =
         _suggestionOverlay != null && _suggestions.isNotEmpty;
     if (!overlayVisible) return KeyEventResult.ignored;
