@@ -109,7 +109,7 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
   /// 构建命令预览字符串，与 _toggleExecute 执行逻辑一致
   String _buildPreviewCommand(DeviceInfo? selectedDevice) {
     final text = _textController.text.trim();
-    if (text.isEmpty) return '';
+    // if (text.isEmpty) return '';
 
     var command = text.replaceAll(RegExp('^adb'), '').replaceAll('\n', '');
     var args = command.split(' ').where((arg) => arg.isNotEmpty).toList();
