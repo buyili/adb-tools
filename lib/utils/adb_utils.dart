@@ -289,6 +289,26 @@ class ADBUtils {
     );
   }
 
+  /// 获取设备上已安装的包名列表，用于输入补全的包名候选。
+  /// 解析 `adb shell pm list packages` 的输出，每行形如 `package:com.foo`。
+  static Future<List<String>> getInstalledPackages(String serialNumber) async {
+    final result = await runCmd(
+      ['-s', serialNumber, 'shell', 'pm', 'list', 'packages'],
+      printOutput: false,
+    );
+    cmdPlus.close();
+
+    final List<String> packages = <String>[];
+    for (final String line in result.output.split('\n')) {
+      final String trimmed = line.trim();
+      const String prefix = 'package:';
+      if (trimmed.startsWith(prefix)) {
+        packages.add(trimmed.substring(prefix.length));
+      }
+    }
+    return packages;
+  }
+
   /// 启动黑域
   static void startBrevent(String serialNumber) {
     var argsText =
