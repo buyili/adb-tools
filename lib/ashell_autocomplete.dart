@@ -64,7 +64,7 @@ class ShellCommandExample {
 
   factory ShellCommandExample.fromJson(Map<String, dynamic> json) {
     return ShellCommandExample(
-      command: json['command'] as String? ?? '',
+      command: 'shell ' + json['command'] as String? ?? '',
       description: json['description'] as String? ?? '',
       labels: (json['labels'] as List<dynamic>? ?? const <dynamic>[])
           .map((dynamic e) => e as String)
