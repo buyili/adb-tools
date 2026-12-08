@@ -31,11 +31,15 @@ class ClickableText extends ConsumerWidget {
         GestureDetector(
           onTap: canClick ? onTap : null,
           child: MouseRegion(
-              cursor: mouseCursor,
+            cursor: mouseCursor,
+            child: Tooltip(
+              message: canClick ? 'Click to execute' : 'Select a device first',
               child: Text(
                 example.args,
                 style: textStyle,
-              )),
+              ),
+            ),
+          ),
         ),
         if (showComma) const Text(', '),
       ],

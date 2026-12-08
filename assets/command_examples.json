@@ -53,5 +53,9 @@
     {
         "args": "shell dumpsys package moe.shizuku.privileged.api",
         "needDevice": true
+    },
+    {
+        "args": "shell dumpsys activity activities | grep -E 'ResumedActivity|topResumedActivity'",
+        "needDevice": true
     }
 ]

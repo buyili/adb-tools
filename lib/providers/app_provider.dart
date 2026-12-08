@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 final execDirProvider = StateProvider((ref) => '');
 
-String workDir = '';
+String? workDir;
 
 
 final filesProvider = StateProvider<List<XFile>>((ref) => []);

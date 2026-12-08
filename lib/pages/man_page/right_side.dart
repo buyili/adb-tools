@@ -384,6 +384,18 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
     refreshDeviceList(ref, printOutput: true);
   }
 
+  /// 将用户输入的命令字符串转换为 ADB 命令参数列表。
+  List<String> commandInputToArgs(String text) {
+    if (text.contains('shell')) {
+      return [
+        ...text.split("shell ")[0].split(" ").where((arg) => arg.isNotEmpty), 
+        'shell',
+        text.split("shell ")[1].trim(),
+        ];
+    }
+    return text.split(" ").where((arg) => arg.isNotEmpty).toList();
+  }
+
   Future<void> _toggleExecute(String text) async {
     String command = text;
     if (command.isEmpty) {
@@ -392,8 +404,7 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
     command = command.trim();
     command = command.replaceAll(RegExp('^adb'), '');
     command = command.replaceAll('\n', '');
-    var args = command.split(" ");
-    args = args.where((arg) => arg.isNotEmpty).toList();
+    var args = commandInputToArgs(command);
 
     var selectedDevice = ref.read(selectedDeviceProvider);
     if (selectedDevice != null) {
@@ -409,8 +420,7 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
     if (command.isEmpty) {
       return;
     }
-    var args = command.split(" ");
-    args = args.where((arg) => arg.isNotEmpty).toList();
+    var args = commandInputToArgs(command);
 
     var selectedDevice = ref.read(selectedDeviceProvider);
     if (commandModel.needDevice && selectedDevice != null) {
