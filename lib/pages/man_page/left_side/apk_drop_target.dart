@@ -211,10 +211,10 @@ class _ApkDragTargetState extends ConsumerState<ApkDragTarget> {
                           file: list[index],
                           selectedDevice: selectedDevice,
                           onInstall: isSelectedDevice
-                              ? () => ADBUtils.install(selectedDevice!, [list[index]])
+                              ? () => ADBUtils.install(selectedDevice, [list[index]])
                               : null,
                           onPush: isSelectedDevice
-                              ? () => ADBUtils.push(selectedDevice!, [list[index]])
+                              ? () => ADBUtils.push(selectedDevice, [list[index]])
                               : null,
                           onDelete: () {
                             setState(() {
