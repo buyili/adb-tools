@@ -87,7 +87,7 @@ class _ApkDragTargetState extends ConsumerState<ApkDragTarget> {
   @override
   Widget build(BuildContext context) {
     var selectedDevice = ref.watch(selectedDeviceProvider);
-    var isSelectedDevice = (selectedDevice != null);
+    bool isSelectedDevice = (selectedDevice != null);
     var list = ref.watch(filesProvider);
     var isSelectedDeviceAndFiles = (selectedDevice != null && list.isNotEmpty);
 
@@ -210,10 +210,10 @@ class _ApkDragTargetState extends ConsumerState<ApkDragTarget> {
                         return FileListItem(
                           file: list[index],
                           selectedDevice: selectedDevice,
-                          onInstall: isSelectedDevice != null
+                          onInstall: isSelectedDevice
                               ? () => ADBUtils.install(selectedDevice!, [list[index]])
                               : null,
-                          onPush: isSelectedDevice != null
+                          onPush: isSelectedDevice
                               ? () => ADBUtils.push(selectedDevice!, [list[index]])
                               : null,
                           onDelete: () {

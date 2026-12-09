@@ -57,5 +57,9 @@
     {
         "args": "shell dumpsys activity activities | grep -E 'ResumedActivity|topResumedActivity'",
         "needDevice": true
+    },
+    {
+        "args": "shell dumpsys activity activities | grep '(fullscreen)' | grep -vE 'type=home|type=undefined' | sed -E 's/.*A=[0-9]+:([^}]+).*/\\1/'",
+        "needDevice": true
     }
 ]
