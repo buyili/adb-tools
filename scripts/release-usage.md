@@ -84,6 +84,7 @@ Tag 固定命名为 `v<Version>`（带 v 前缀），annotated tag 内容自动�
 | `-SkipBuild` | switch | 否 | 跳过 `flutter build`，复用现有 `build/windows/x64/runner/Release` 目录重新打包/tag/upload |
 | `-Package` | switch | 否 | 额外用 `scripts/installer.iss` 打一个 Inno Setup 安装包 `adb-tools-windows-<版本>-setup.exe`，与 zip 一起上传到 Release |
 | `-KeepAllPlatforms` | switch | 否 | 跳过默认的按平台裁剪（`scripts/trim-assets.ps1`），出带全部平台 adb/scrcpy 的胖包（约 +30 MB） |
+| `-NoTag` | switch | 否 | 只打包：构建 + 裁剪 + zip + 安装包，然后停下。不打 tag、不推送、不上传，同时跳过"工作区必须干净"和"tag 已存在"两道校验 |
 
 ### 参数组合示例
 
@@ -105,6 +106,9 @@ Tag 固定命名为 `v<Version>`（带 v 前缀），annotated tag 内容自动�
 
 # 只验证打包，不发布
 .\scripts\release.ps1 -Package -SkipBuild -DryRun
+
+# 只打包，连 tag 都不打（版本已发布过、或 pubspec 还没提交时用）
+.\scripts\release.ps1 -Package -NoTag -SkipBuild
 ```
 
 ---
@@ -233,7 +237,7 @@ Next steps:
 | 报错 | 原因 | 处理 |
 |------|------|------|
 | `Dirty worktree - commit or stash first` | 有未提交改动 | 提交或 `git stash` 后再跑 |
-| `Tag vX.Y.Z already exists` | 本地 tag 已存在 | `git tag -d vX.Y.Z` 删掉旧 tag；如已 push 过需 `git push origin vX.Y.Z -f` |
+| `Tag vX.Y.Z already exists` | 本地 tag 已存在（版本号没推进就重复发布） | `git tag -d vX.Y.Z` 删掉旧 tag 后再发；只想验证打包就用 `-NoTag`；正常流程应先 bump `pubspec.yaml` 到新版本 |
 | `flutter build failed (非零)` | 构建失败 | `flutter doctor` 检查 C++ 工具链；若指向旧 VS 路径，删 `build/windows` 重跑 |
 | `Unknown origin URL: ...` | origin 不是 github.com / gitee.com | `git remote set-url origin https://github.com/xxx/xxx.git` |
 | `Missing GITHUB_TOKEN / GITEE_TOKEN` | 三级 fallback 都没找到 | 重新 `$env:GITHUB_TOKEN = "..."`，或写入 `scripts/.release.env` / `~/.adb-tools/release.env` |

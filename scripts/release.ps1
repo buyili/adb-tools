@@ -29,10 +29,17 @@
   (scripts/trim-assets.ps1). Use it only when you deliberately want the fat,
   all-platform zip (~+30 MB).
 
+.PARAMETER NoTag
+  Local packaging only: build + trim + zip + installer, then stop. No git tag,
+  no push, no upload, and the "clean worktree" / "tag already exists" gates are
+  skipped, so you can try a package while pubspec.yaml is still dirty or while
+  the current version has already been tagged.
+
 .EXAMPLE
   ./scripts/release.ps1 -Version 0.2.0 -Note "Add install APK action"
   ./scripts/release.ps1 -DryRun
   ./scripts/release.ps1 -Package -DryRun
+  ./scripts/release.ps1 -Package -NoTag -SkipBuild
 #>
 
 param(
@@ -41,7 +48,8 @@ param(
     [switch]$DryRun,
     [switch]$SkipBuild,
     [switch]$Package,
-    [switch]$KeepAllPlatforms
+    [switch]$KeepAllPlatforms,
+    [switch]$NoTag
 )
 
 $ErrorActionPreference = 'Stop'
@@ -114,11 +122,15 @@ $userEnvPath = Join-Path $userEnvDir 'release.env'
 $cfg = Load-ReleaseEnv @($repoEnvPath, $userEnvPath)
 
 # ── 1. Sanity: clean worktree ────────────────────────────────────────────
-Info "Check working tree..."
-$gitStatus = git status --porcelain 2>&1
-if ($LASTEXITCODE -ne 0) { Fail "git not available" }
-if ($gitStatus) { Fail "Dirty worktree - commit or stash first:`n$gitStatus" }
-Ok "Worktree clean"
+if ($NoTag) {
+    Warn "-NoTag: skip clean-worktree check"
+} else {
+    Info "Check working tree..."
+    $gitStatus = git status --porcelain 2>&1
+    if ($LASTEXITCODE -ne 0) { Fail "git not available" }
+    if ($gitStatus) { Fail "Dirty worktree - commit or stash first:`n$gitStatus" }
+    Ok "Worktree clean"
+}
 
 # ── 2. Resolve version ───────────────────────────────────────────────────
 if (-not $Version) {
@@ -133,7 +145,9 @@ if (-not $Version) { Fail "Version is empty" }
 $Tag = "v$Version"
 Ok "Version=$Version  Tag=$Tag"
 
-if (git tag -l $Tag) { Fail "Tag $Tag already exists" }
+if (-not $NoTag) {
+    if (git tag -l $Tag) { Fail "Tag $Tag already exists" }
+}
 
 if (-not $Note) { $Note = "Release v$Version" }
 
@@ -247,7 +261,6 @@ if ($Package) {
 }
 
 # ── 6. Local git tag ──────────────────────────────────────────────────────
-Info "Create annotated tag $Tag"
 $assetLines = ($assets | ForEach-Object { "  - $($_.Name)  ($($_.Size), sha256: $($_.Sha256))" }) -join "`n"
 $tagMsg = @"
 Release $Tag
@@ -257,12 +270,19 @@ $Note
 Assets:
 $assetLines
 "@
-git tag -a $Tag -m $tagMsg
-if ($LASTEXITCODE -ne 0) { Fail "git tag failed" }
-Ok "Tag created locally"
 
-if ($DryRun) {
-    Warn "-DryRun: skip push and release upload"
+if ($NoTag) {
+    Info "-NoTag: skip git tag"
+} else {
+    Info "Create annotated tag $Tag"
+    git tag -a $Tag -m $tagMsg
+    if ($LASTEXITCODE -ne 0) { Fail "git tag failed" }
+    Ok "Tag created locally"
+}
+
+if ($DryRun -or $NoTag) {
+    if ($DryRun) { Warn "-DryRun: skip push and release upload" }
+    if ($NoTag)  { Warn "-NoTag: package only, nothing tagged or published" }
     Write-Host ""
     Write-Host "Artifacts:" -ForegroundColor Cyan
     foreach ($a in $assets) {
@@ -270,10 +290,15 @@ if ($DryRun) {
         Write-Host ("  {0,-45} {1,10}  {2}" -f $fi.Name, $a.Size, $fi.FullName)
     }
     Write-Host ""
-    Write-Host "Next steps:" -ForegroundColor Cyan
-    Write-Host "  git push origin $Tag"
-    Write-Host "  Provide token via env var, $repoEnvPath, or $userEnvPath"
-    Write-Host "  then rerun WITHOUT -DryRun"
+    if ($NoTag) {
+        Write-Host "Next steps:" -ForegroundColor Cyan
+        Write-Host "  Nothing was tagged or published. Drop -NoTag to do a real release."
+    } else {
+        Write-Host "Next steps:" -ForegroundColor Cyan
+        Write-Host "  git push origin $Tag"
+        Write-Host "  Provide token via env var, $repoEnvPath, or $userEnvPath"
+        Write-Host "  then rerun WITHOUT -DryRun"
+    }
     exit 0
 }
 
