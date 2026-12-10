@@ -83,6 +83,7 @@ Tag 固定命名为 `v<Version>`（带 v 前缀），annotated tag 内容自动�
 | `-DryRun` | switch | 否 | **只构建 + 打包 + 打本地 tag**，不推送、不上传。发布前务必跑一次 |
 | `-SkipBuild` | switch | 否 | 跳过 `flutter build`，复用现有 `build/windows/x64/runner/Release` 目录重新打包/tag/upload |
 | `-Package` | switch | 否 | 额外用 `scripts/installer.iss` 打一个 Inno Setup 安装包 `adb-tools-windows-<版本>-setup.exe`，与 zip 一起上传到 Release |
+| `-KeepAllPlatforms` | switch | 否 | 跳过默认的按平台裁剪（`scripts/trim-assets.ps1`），出带全部平台 adb/scrcpy 的胖包（约 +30 MB） |
 
 ### 参数组合示例
 
@@ -121,6 +122,35 @@ Tag 固定命名为 `v<Version>`（带 v 前缀），annotated tag 内容自动�
 
 ---
 
+## 体积处理（按平台裁剪）
+
+`pubspec.yaml` 的 `assets:` 是全局且递归的，Flutter 没有"按平台声明资产"的能力，所以 `assets/exec/linux`、`assets/exec/mac-*` 的 adb / scrcpy 会被打进 Windows 包——而 Windows 端只用 `assets/exec/win`。
+
+| 目录 | 原始 | 压缩后 | Windows 需要 |
+|------|------|--------|--------------|
+| `exec/linux` | 37.2 MB | 12.6 MB | 否 |
+| `exec/mac-aarch64` | 20.1 MB | 8.6 MB | 否 |
+| `exec/mac-x86_64` | 22.8 MB | 9.3 MB | 否 |
+| `exec/win` | 15.5 MB | 6.8 MB | 是 |
+
+`scripts/trim-assets.ps1` 在打包前删掉非目标平台目录，只动 `build/` 里的产物，不碰仓库和 pubspec：
+
+```powershell
+# release.ps1 自动调用；也可单独跑
+.\scripts\trim-assets.ps1 -Platform win
+.\scripts\trim-assets.ps1 -Platform win -ReleaseDir "build\windows\x64\runner\Release"
+.\scripts\release.ps1 -KeepAllPlatforms -DryRun   # 故意出全平台胖包
+```
+
+要点：
+
+- 只影响发布产物，`flutter run`、debug 构建、macOS/Linux 构建都不受影响
+- 删的是构建目录里的文件，是**就地**操作；之后要出全平台包，先重新 `flutter build`（或当初就别裁）
+- 将来给 macOS/Linux 加打包时，把 `-Platform` 换成 `mac-aarch64` / `mac-x86_64` / `linux`，并传对应的 `-ReleaseDir`
+- 只瘦产物不瘦仓库：`.git` 历史里的二进制 blob 还在，真要瘦仓库得上 `git filter-repo` 重写历史
+
+---
+
 ## 脚本执行流程
 
 ```
@@ -136,6 +166,7 @@ Tag 固定命名为 `v<Version>`（带 v 前缀），annotated tag 内容自动�
 └─────────────────┬──────────────────────────────┘
                   ▼
 ┌─ 3. 打包 ─────────────────────────────────────┐
+│  trim-assets.ps1 裁掉非 win 的 adb/scrcpy       │
 │  build/windows/x64/runner/Release/*            │
 │      → dist/adb-tools-windows-0.2.0.zip        │
 │  -Package 时再跑 ISCC（scripts/installer.iss）   │
@@ -209,6 +240,8 @@ Next steps:
 | `Upload asset failed: 403` | token scope 不够 | GitHub 用 `repo` 或 `public_repo`；Gitee 用 `projects + user_info` |
 | `ISCC.exe (Inno Setup 6) not found` | 没装 Inno Setup，或装在非标准路径 | `winget install -e --id JRSoftware.InnoSetup`，或 `$env:ISCC_PATH = "D:\...\ISCC.exe"` |
 | `ISCC failed (exit=N)` | `.iss` 编译报错（多为 SourceDir 不存在或图标缺失） | 看脚本打印的最后 20 行和临时日志；先确认 `build/windows/x64/runner/Release/ADBTools.exe` 存在 |
+| `trim-assets.ps1 failed: exec dir not found` | 还没构建，或 `-ReleaseDir` 指错 | 先 `flutter build windows --release`，或检查路径下是否有 `data\flutter_assets\assets\exec` |
+| `trim-assets.ps1 failed: target platform 'win' not found` | 构建目录里没有 win 目录（比如复用了被裁过的目录） | 重新 `flutter build windows --release` 再打包 |
 | 上次 DryRun 的 tag 没删 | 手动清理 | `git tag -d vX.Y.Z`；`Remove-Item -Recurse -Force dist` |
 
 ---
@@ -221,6 +254,7 @@ Next steps:
 | Zip 包（脚本输出） | `dist/adb-tools-windows-<version>.zip` |
 | 安装包（`-Package` 时） | `dist/adb-tools-windows-<version>-setup.exe` |
 | Inno Setup 脚本 | `scripts/installer.iss` |
+| 平台裁剪脚本 | `scripts/trim-assets.ps1` |
 | Git tag | `v<Version>`（带 v 前缀） |
 
 注意：`dist/` 是临时产物，脚本**不会**自动清理（DryRun 后请手动 `Remove-Item -Recurse -Force dist`）。`build/` 在 `.gitignore` 里。

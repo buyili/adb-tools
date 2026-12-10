@@ -24,6 +24,11 @@
   scripts/installer.iss and upload it next to the zip. Requires ISCC.exe
   (Inno Setup 6): "winget install -e --id JRSoftware.InnoSetup".
 
+.PARAMETER KeepAllPlatforms
+  Skip the default trimming of non-Windows adb/scrcpy binaries from the bundle
+  (scripts/trim-assets.ps1). Use it only when you deliberately want the fat,
+  all-platform zip (~+30 MB).
+
 .EXAMPLE
   ./scripts/release.ps1 -Version 0.2.0 -Note "Add install APK action"
   ./scripts/release.ps1 -DryRun
@@ -35,7 +40,8 @@ param(
     [string]$Note,
     [switch]$DryRun,
     [switch]$SkipBuild,
-    [switch]$Package
+    [switch]$Package,
+    [switch]$KeepAllPlatforms
 )
 
 $ErrorActionPreference = 'Stop'
@@ -166,6 +172,20 @@ if ($SkipBuild) {
     if ($proc.ExitCode -ne 0) {
         Get-Content $flutterLog | Select-Object -Last 20
         Fail "flutter build failed (exit=$($proc.ExitCode))"
+    }
+}
+
+# ── 4b. Trim non-target platform binaries ─────────────────────────────────
+# pubspec declares "assets/" recursively, so linux/macOS adb+scrcpy land in the
+# Windows bundle too (~80 MB raw). Keep only win unless -KeepAllPlatforms.
+if ($KeepAllPlatforms) {
+    Warn "-KeepAllPlatforms: shipping adb/scrcpy for every platform"
+} else {
+    Info "Trim non-Windows binaries from bundle..."
+    try {
+        & (Join-Path $PSScriptRoot 'trim-assets.ps1') -Platform win -ReleaseDir $ReleaseDir
+    } catch {
+        Fail "trim-assets.ps1 failed: $($_.Exception.Message)"
     }
 }
 
