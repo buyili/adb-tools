@@ -12,8 +12,11 @@
 |------|----------|
 | 工作区干净 | `git status --porcelain` 无输出，脚本会自动拦截脏工作区 |
 | VS C++ 工具链 | `flutter doctor` 里 `Visual Studio - develop Windows apps` 勾号 |
+| Inno Setup 6（仅 `-Package` 需要） | `ISCC.exe` 可被找到：脚本自动探测常见安装目录、PATH 和卸载注册表，也可用 `$env:ISCC_PATH` 指定 |
 | GitHub 或 Gitee Token | 见下 |
 | origin 已配置 | `git remote -v` 指向 `github.com/...` 或 `gitee.com/...` |
+
+> 安装 Inno Setup：`winget install -e --id JRSoftware.InnoSetup`（或 `choco install innosetup`）。不带 `-Package` 时脚本不依赖它。
 
 ### Token
 
@@ -79,6 +82,7 @@ Tag 固定命名为 `v<Version>`（带 v 前缀），annotated tag 内容自动�
 | `-Note` | string | 否 | Release 说明，支持 Markdown。默认 `"Release v<Version>"` |
 | `-DryRun` | switch | 否 | **只构建 + 打包 + 打本地 tag**，不推送、不上传。发布前务必跑一次 |
 | `-SkipBuild` | switch | 否 | 跳过 `flutter build`，复用现有 `build/windows/x64/runner/Release` 目录重新打包/tag/upload |
+| `-Package` | switch | 否 | 额外用 `scripts/installer.iss` 打一个 Inno Setup 安装包 `adb-tools-windows-<版本>-setup.exe`，与 zip 一起上传到 Release |
 
 ### 参数组合示例
 
@@ -94,7 +98,26 @@ Tag 固定命名为 `v<Version>`（带 v 前缀），annotated tag 内容自动�
 
 # 跳过构建 + DryRun
 .\scripts\release.ps1 -SkipBuild -DryRun
+
+# 同时产出 zip 和安装包（需要 Inno Setup）
+.\scripts\release.ps1 -Package -Version 0.8.1
+
+# 只验证打包，不发布
+.\scripts\release.ps1 -Package -SkipBuild -DryRun
 ```
+
+---
+
+## 安装包（`-Package`）
+
+`-Package` 调用 `scripts/installer.iss`（Inno Setup 6）生成 setup.exe，与 zip 并列上传到同一个 Release。行为要点：
+
+- 装到 `%LOCALAPPDATA%\Programs\ADBTools`，**per-user、不需要管理员权限**，和 `lib/utils/shell_menu_utils.dart` 只写 `HKCU` 的设计一致
+- 带开始菜单项、可选桌面快捷方式、控制面板卸载入口；卸载时清空安装目录（程序自己写的日志/缓存一并删掉）
+- **不注册任何文件关联**：资源管理器右键菜单由程序运行时自己写 `HKCU\Software\Classes\*\shell`，安装包再写一遍会重复
+- 安装目录结构必须保持 `data\flutter_assets\assets\exec\win` 原样 —— `lib/utils/setup.dart` 就是拿它拼 adb / scrcpy 路径的，所以打包不能拍平成单文件 exe
+- 界面默认英文；把 `ChineseSimplified.isl` 丢进 Inno Setup 的 `Languages\` 目录，再取消 `.iss` 里 `[Languages]` 那行注释即可启用中文
+- 想改 AppId / 发布者 / 默认目录，直接改 `scripts/installer.iss` 顶部；版本号和路径由脚本通过 `/D` 传入，不需要手改
 
 ---
 
@@ -115,6 +138,8 @@ Tag 固定命名为 `v<Version>`（带 v 前缀），annotated tag 内容自动�
 ┌─ 3. 打包 ─────────────────────────────────────┐
 │  build/windows/x64/runner/Release/*            │
 │      → dist/adb-tools-windows-0.2.0.zip        │
+│  -Package 时再跑 ISCC（scripts/installer.iss）   │
+│      → dist/adb-tools-windows-0.2.0-setup.exe  │
 │  输出 sha256                                    │
 └─────────────────┬──────────────────────────────┘
                   ▼
@@ -136,7 +161,7 @@ Tag 固定命名为 `v<Version>`（带 v 前缀），annotated tag 内容自动�
 └─────────────────┬──────────────────────────────┘
                   ▼
 ┌─ 7. 上传资产 ─────────────────────────────────┐
-│  zip → Release assets                           │
+│  zip (+ setup.exe) → Release assets             │
 └─────────────────┬──────────────────────────────┘
                   ▼
               完成 ✅
@@ -152,14 +177,17 @@ Tag 固定命名为 `v<Version>`（带 v 前缀），annotated tag 内容自动�
     Version=0.2.0  Tag=v0.2.0
 ==> Skip build (-SkipBuild)
 ==> Create zip package...
-    Artifact = adb-tools-windows-0.2.0.zip  48 MB  sha256=7b3e943f...
+    Artifact = adb-tools-windows-0.2.0.zip  48.32 MB  sha256=7b3e943f...
+==> Create installer package (Inno Setup)...
+    ISCC = C:\Users\me\AppData\Local\Programs\Inno Setup 6\ISCC.exe
+    Artifact = adb-tools-windows-0.2.0-setup.exe  29.7 MB  sha256=1c93ab77...
 ==> Create annotated tag v0.2.0
     Tag created locally
     [warn] -DryRun: skip push and release upload
 
-Artifact:
-  FullName : D:\...\dist\adb-tools-windows-0.2.0.zip
-  Length   : 50331648
+Artifacts:
+  adb-tools-windows-0.2.0.zip                   48.32 MB  D:\...\dist\adb-tools-windows-0.2.0.zip
+  adb-tools-windows-0.2.0-setup.exe             29.7 MB   D:\...\dist\adb-tools-windows-0.2.0-setup.exe
 
 Next steps:
   git push origin v0.2.0
@@ -179,6 +207,8 @@ Next steps:
 | `Unknown origin URL: ...` | origin 不是 github.com / gitee.com | `git remote set-url origin https://github.com/xxx/xxx.git` |
 | `Missing GITHUB_TOKEN / GITEE_TOKEN` | 三级 fallback 都没找到 | 重新 `$env:GITHUB_TOKEN = "..."`，或写入 `scripts/.release.env` / `~/.adb-tools/release.env` |
 | `Upload asset failed: 403` | token scope 不够 | GitHub 用 `repo` 或 `public_repo`；Gitee 用 `projects + user_info` |
+| `ISCC.exe (Inno Setup 6) not found` | 没装 Inno Setup，或装在非标准路径 | `winget install -e --id JRSoftware.InnoSetup`，或 `$env:ISCC_PATH = "D:\...\ISCC.exe"` |
+| `ISCC failed (exit=N)` | `.iss` 编译报错（多为 SourceDir 不存在或图标缺失） | 看脚本打印的最后 20 行和临时日志；先确认 `build/windows/x64/runner/Release/ADBTools.exe` 存在 |
 | 上次 DryRun 的 tag 没删 | 手动清理 | `git tag -d vX.Y.Z`；`Remove-Item -Recurse -Force dist` |
 
 ---
@@ -189,6 +219,8 @@ Next steps:
 |------|------|
 | Release exe 目录 | `build/windows/x64/runner/Release/` |
 | Zip 包（脚本输出） | `dist/adb-tools-windows-<version>.zip` |
+| 安装包（`-Package` 时） | `dist/adb-tools-windows-<version>-setup.exe` |
+| Inno Setup 脚本 | `scripts/installer.iss` |
 | Git tag | `v<Version>`（带 v 前缀） |
 
 注意：`dist/` 是临时产物，脚本**不会**自动清理（DryRun 后请手动 `Remove-Item -Recurse -Force dist`）。`build/` 在 `.gitignore` 里。

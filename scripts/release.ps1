@@ -3,7 +3,8 @@
   Build Flutter Windows release and publish to GitHub / Gitee Releases.
 
 .DESCRIPTION
-  flutter build windows --release -> zip -> git tag -> push -> create Release via API.
+  flutter build windows --release -> zip (+ optional Inno Setup installer) ->
+  git tag -> push -> create Release via API.
   Auto-detects GitHub vs Gitee from origin URL.
 
 .PARAMETER Version
@@ -18,16 +19,23 @@
 .PARAMETER SkipBuild
   Skip flutter build; reuse existing build/windows/x64/runner/Release.
 
+.PARAMETER Package
+  Also build the Inno Setup installer (adb-tools-windows-<ver>-setup.exe) from
+  scripts/installer.iss and upload it next to the zip. Requires ISCC.exe
+  (Inno Setup 6): "winget install -e --id JRSoftware.InnoSetup".
+
 .EXAMPLE
   ./scripts/release.ps1 -Version 0.2.0 -Note "Add install APK action"
   ./scripts/release.ps1 -DryRun
+  ./scripts/release.ps1 -Package -DryRun
 #>
 
 param(
     [string]$Version,
     [string]$Note,
     [switch]$DryRun,
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$Package
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,6 +46,36 @@ function Info  { param([string]$m) Write-Host "==> $m" -ForegroundColor Cyan }
 function Ok    { param([string]$m) Write-Host "    $m" -ForegroundColor Green }
 function Warn  { param([string]$m) Write-Host "    [warn] $m" -ForegroundColor Yellow }
 function Fail  { param([string]$m) Write-Host "    [FAIL] $m" -ForegroundColor Red; exit 1 }
+
+# Locate ISCC.exe (Inno Setup 6 compiler). Order: $env:ISCC_PATH -> common
+# install dirs -> PATH -> uninstall registry keys.
+function Resolve-Iscc {
+    $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+    $candidates = @(
+        $env:ISCC_PATH,
+        (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
+        (Join-Path $pf86 'Inno Setup 6\ISCC.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+    )
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path $c)) { return $c }
+    }
+    $cmd = Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $keys = @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
+        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1'
+    )
+    foreach ($k in $keys) {
+        $loc = (Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).InstallLocation
+        if ($loc) {
+            $exe = Join-Path $loc 'ISCC.exe'
+            if (Test-Path $exe) { return $exe }
+        }
+    }
+    return $null
+}
 
 # Load .env-style config files (KEY=VALUE, # comments, blank lines ignored).
 # Merge order (later wins): repo scripts/.release.env -> user ~/.adb-tools/release.env.
@@ -99,6 +137,8 @@ $DistDir    = Join-Path $RepoRoot 'dist'
 $ExeName    = 'ADBTools.exe'
 $ZipName    = "adb-tools-windows-$Version.zip"
 $ZipPath    = Join-Path $DistDir $ZipName
+$SetupName  = "adb-tools-windows-$Version-setup.exe"
+$SetupPath  = Join-Path $DistDir $SetupName
 
 # ── 4. Flutter release build ──────────────────────────────────────────────
 if ($SkipBuild) {
@@ -139,15 +179,63 @@ $sizeMB = [math]::Round((Get-Item $ZipPath).Length / 1MB, 2)
 $sizeText = "$sizeMB MB"
 Ok "Artifact = $ZipName  $sizeText  sha256=$sha"
 
+# Collect release assets: zip always, installer when -Package.
+$assets = @(
+    [pscustomobject]@{ Name = $ZipName; Path = $ZipPath; Sha256 = $sha; Size = $sizeText
+                       ContentType = 'application/zip' }
+)
+
+# ── 5b. Installer (Inno Setup) ────────────────────────────────────────────
+if ($Package) {
+    Info "Create installer package (Inno Setup)..."
+    $iscc = Resolve-Iscc
+    if (-not $iscc) {
+        Fail ("ISCC.exe (Inno Setup 6) not found. Install it first:`n" +
+              "  winget install -e --id JRSoftware.InnoSetup`n" +
+              "or set `$env:ISCC_PATH to the full path of ISCC.exe")
+    }
+    Ok "ISCC = $iscc"
+
+    $issPath  = Join-Path $PSScriptRoot 'installer.iss'
+    $iconPath = Join-Path $RepoRoot 'assets\icons\app_icon_light.ico'
+    if (-not (Test-Path $issPath))  { Fail "Missing $issPath" }
+    if (-not (Test-Path $iconPath)) { Fail "Missing $iconPath" }
+
+    if (Test-Path $SetupPath) { Remove-Item $SetupPath -Force }
+    $isccArgs = @(
+        "/DAppVersion=$Version",
+        "/DSourceDir=$ReleaseDir",
+        "/DOutputDir=$DistDir",
+        "/DIconFile=$iconPath",
+        "/DExeName=$ExeName",
+        $issPath
+    )
+    $isccLog = Join-Path $env:TEMP "inno_build_$(Get-Random).log"
+    $isccOut = & $iscc @isccArgs 2>&1
+    $isccCode = $LASTEXITCODE
+    $isccOut | Out-File $isccLog -Encoding utf8
+    if ($isccCode -ne 0 -or -not (Test-Path $SetupPath)) {
+        $isccOut | Select-Object -Last 20
+        Fail "ISCC failed (exit=$isccCode), full log: $isccLog"
+    }
+    $setupSha    = (Get-FileHash -Path $SetupPath -Algorithm SHA256).Hash.ToLower()
+    $setupSizeMB = [math]::Round((Get-Item $SetupPath).Length / 1MB, 2)
+    $setupSize   = "$setupSizeMB MB"
+    Ok "Artifact = $SetupName  $setupSize  sha256=$setupSha"
+    $assets += [pscustomobject]@{ Name = $SetupName; Path = $SetupPath; Sha256 = $setupSha
+                                  Size = $setupSize; ContentType = 'application/octet-stream' }
+}
+
 # ── 6. Local git tag ──────────────────────────────────────────────────────
 Info "Create annotated tag $Tag"
+$assetLines = ($assets | ForEach-Object { "  - $($_.Name)  ($($_.Size), sha256: $($_.Sha256))" }) -join "`n"
 $tagMsg = @"
 Release $Tag
 
 $Note
 
 Assets:
-  - $ZipName  (sha256: $sha)
+$assetLines
 "@
 git tag -a $Tag -m $tagMsg
 if ($LASTEXITCODE -ne 0) { Fail "git tag failed" }
@@ -156,8 +244,11 @@ Ok "Tag created locally"
 if ($DryRun) {
     Warn "-DryRun: skip push and release upload"
     Write-Host ""
-    Write-Host "Artifact:" -ForegroundColor Cyan
-    Get-Item $ZipPath | Select-Object FullName, Length
+    Write-Host "Artifacts:" -ForegroundColor Cyan
+    foreach ($a in $assets) {
+        $fi = Get-Item $a.Path
+        Write-Host ("  {0,-45} {1,10}  {2}" -f $fi.Name, $a.Size, $fi.FullName)
+    }
     Write-Host ""
     Write-Host "Next steps:" -ForegroundColor Cyan
     Write-Host "  git push origin $Tag"
@@ -225,7 +316,6 @@ $headers = @{ Authorization = "Bearer $token"; 'User-Agent' = 'adb-tools-release
 
 if ($platform -eq 'github') {
     $api      = "https://api.github.com/repos/$owner/$repo/releases"
-    $zipBytes = [System.IO.File]::ReadAllBytes($ZipPath)
 
     Info "Create GitHub Release $Tag..."
     # PS 5.1 encodes a string body as ASCII, turning non-ASCII (e.g. Chinese) into '?'.
@@ -245,18 +335,25 @@ if ($platform -eq 'github') {
             Fail "Create release failed: $($_.Exception.Message)`n$($_.ErrorDetails.Message)"
         }
     }
-    $uploadUrl = ($rel.upload_url -replace '\{.*', "?name=$ZipName")
-
-    Info "Upload asset $ZipName..."
     Add-Type -AssemblyName System.Net.Http
     $ghClient = [System.Net.Http.HttpClient]::new()
     $ghClient.DefaultRequestHeaders.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
     try {
-        $fileContent = [System.Net.Http.ByteArrayContent]::new($zipBytes)
-        $fileContent.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/zip')
-        $ghResp = $ghClient.PostAsync($uploadUrl, $fileContent).GetAwaiter().GetResult()
-        if (-not $ghResp.IsSuccessStatusCode) {
-            Fail "Upload asset failed: $($ghResp.StatusCode) $($ghResp.Content.ReadAsStringAsync().Result)"
+        foreach ($a in $assets) {
+            Info "Upload asset $($a.Name)..."
+            $uploadUrl  = ($rel.upload_url -replace '\{.*', "?name=$($a.Name)")
+            $bytes      = [System.IO.File]::ReadAllBytes($a.Path)
+            $fileContent = [System.Net.Http.ByteArrayContent]::new($bytes)
+            $fileContent.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse($a.ContentType)
+            $ghResp = $ghClient.PostAsync($uploadUrl, $fileContent).GetAwaiter().GetResult()
+            if (-not $ghResp.IsSuccessStatusCode) {
+                # 422 => an asset with the same name is already attached (rerun case).
+                if ([int]$ghResp.StatusCode -eq 422) {
+                    Warn "Asset $($a.Name) already attached; skipping"
+                } else {
+                    Fail "Upload asset failed: $($ghResp.StatusCode) $($ghResp.Content.ReadAsStringAsync().Result)"
+                }
+            }
         }
     } finally { $ghClient.Dispose() }
     Ok "Published: $($rel.html_url)"
@@ -282,19 +379,21 @@ if ($platform -eq 'github') {
     $releaseId = $rel.id
     $uploadApi = "https://gitee.com/api/v5/repos/$owner/$repo/releases/$releaseId/attach_files"
 
-    Info "Upload asset $ZipName..."
     Add-Type -AssemblyName System.Net.Http
     $client = [System.Net.Http.HttpClient]::new()
-    $form   = [System.Net.Http.MultipartFormDataContent]::new()
-    $form.Add([System.Net.Http.StringContent]::new($token), 'access_token')
-    $form.Add([System.Net.Http.StringContent]::new($ZipName), 'name')
-    $fileContent = [System.Net.Http.ByteArrayContent]::new([System.IO.File]::ReadAllBytes($ZipPath))
-    $fileContent.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/zip')
-    $form.Add($fileContent, 'file', $ZipName)
     try {
-        $resp = $client.PostAsync($uploadApi, $form).GetAwaiter().GetResult()
-        if (-not $resp.IsSuccessStatusCode) {
-            Fail "Upload asset failed: $($resp.StatusCode) $($resp.Content.ReadAsStringAsync().Result)"
+        foreach ($a in $assets) {
+            Info "Upload asset $($a.Name)..."
+            $form = [System.Net.Http.MultipartFormDataContent]::new()
+            $form.Add([System.Net.Http.StringContent]::new($token), 'access_token')
+            $form.Add([System.Net.Http.StringContent]::new($a.Name), 'name')
+            $fileContent = [System.Net.Http.ByteArrayContent]::new([System.IO.File]::ReadAllBytes($a.Path))
+            $fileContent.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse($a.ContentType)
+            $form.Add($fileContent, 'file', $a.Name)
+            $resp = $client.PostAsync($uploadApi, $form).GetAwaiter().GetResult()
+            if (-not $resp.IsSuccessStatusCode) {
+                Fail "Upload asset $($a.Name) failed: $($resp.StatusCode) $($resp.Content.ReadAsStringAsync().Result)"
+            }
         }
     } finally { $client.Dispose() }
     Ok "Published: $($rel.html_url)"
@@ -304,5 +403,7 @@ Write-Host ""
 Write-Host "=== Done ===" -ForegroundColor Green
 Write-Host "  Version    $Version"
 Write-Host "  Tag        $Tag"
-Write-Host "  Artifact   dist/$ZipName  ($sizeText, sha256=$sha)"
+foreach ($a in $assets) {
+    Write-Host "  Artifact   dist/$($a.Name)  ($($a.Size), sha256=$($a.Sha256))"
+}
 Write-Host "  Remote     origin ($platform)"

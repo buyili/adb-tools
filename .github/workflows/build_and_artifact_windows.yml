@@ -35,11 +35,35 @@ jobs:
           Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath $zipName
           Write-Output "ZIP=$zipName" >> $env:GITHUB_ENV
 
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Package Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = if ($tag -match '^v(\d+\.\d+\.\d+)') { $Matches[1] } else { "dev" }
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
+          $setup = "dist\adb-tools-windows-$version-setup.exe"
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          & $iscc "/DAppVersion=$version" `
+                  "/DSourceDir=$PWD\build\windows\x64\runner\Release" `
+                  "/DOutputDir=$PWD\dist" `
+                  "/DIconFile=$PWD\assets\icons\app_icon_light.ico" `
+                  "/DExeName=ADBTools.exe" `
+                  "scripts\installer.iss"
+          if (-not (Test-Path $setup)) { throw "installer build failed" }
+          Write-Output "SETUP=$setup" >> $env:GITHUB_ENV
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: ADBTools-Windows
-          path: ${{ env.ZIP }}
+          path: |
+            ${{ env.ZIP }}
+            ${{ env.SETUP }}
           if-no-files-found: error
 
       - name: Create GitHub Release (on tag push)
@@ -48,5 +72,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: Release ${{ github.ref_name }}
-          files: ${{ env.ZIP }}
+          files: |
+            ${{ env.ZIP }}
+            ${{ env.SETUP }}
           generate_release_notes: true
