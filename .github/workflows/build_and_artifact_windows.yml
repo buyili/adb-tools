@@ -34,6 +34,28 @@ jobs:
           "C:\flutter-sdk\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           & 'C:\flutter-sdk\bin\flutter.bat' --version
 
+      - name: Resolve version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $raw = Get-Content pubspec.yaml -Raw
+          $build = 0
+          $verFromPubspec = $null
+          if ($raw -match 'version:\s*(\d+\.\d+\.\d+)(?:[+](\d+))?') {
+            $verFromPubspec = $Matches[1]
+            if ($Matches[2]) { $build = [int]$Matches[2] }
+          }
+          $ver = $null
+          if ($tag -match '^v(\d+\.\d+\.\d+)') { $ver = $Matches[1] }
+          if (-not $ver) { $ver = $verFromPubspec }
+          if (-not $ver) { throw "无法确定版本号：tag=$tag，pubspec 也读不到 version" }
+          # Inno Setup 的 VersionInfoVersion 必须是四段纯数字，0.8.0+8 -> 0.8.0.8
+          $info = "$ver.$build"
+          if ($info -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "VERSION_INFO 非法: $info" }
+          "VERSION=$ver" >> $env:GITHUB_ENV
+          "VERSION_INFO=$info" >> $env:GITHUB_ENV
+          Write-Output "version=$ver version_info=$info tag=$tag"
+
       - name: Get dependencies
         run: flutter pub get
 
@@ -47,9 +69,7 @@ jobs:
       - name: Package ZIP
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
-          $version = if ($tag -match '^v(\d+\.\d+\.\d+)') { $Matches[1] } else { "dev" }
-          $zipName = "adb-tools-windows-$version.zip"
+          $zipName = "adb-tools-windows-$($env:VERSION).zip"
           Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath $zipName
           Write-Output "ZIP=$zipName" >> $env:GITHUB_ENV
 
@@ -59,14 +79,13 @@ jobs:
       - name: Package Installer (Inno Setup)
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
-          $version = if ($tag -match '^v(\d+\.\d+\.\d+)') { $Matches[1] } else { "dev" }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
           if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
-          $setup = "dist\adb-tools-windows-$version-setup.exe"
+          $setup = "dist\adb-tools-windows-$($env:VERSION)-setup.exe"
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          & $iscc "/DAppVersion=$version" `
+          & $iscc "/DAppVersion=$($env:VERSION)" `
+                  "/DAppVersionInfo=$($env:VERSION_INFO)" `
                   "/DSourceDir=$PWD\build\windows\x64\runner\Release" `
                   "/DOutputDir=$PWD\dist" `
                   "/DIconFile=$PWD\assets\icons\app_icon_light.ico" `

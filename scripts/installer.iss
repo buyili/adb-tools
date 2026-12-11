@@ -27,6 +27,11 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+; Inno Setup 的 VersionInfoVersion / ProductVersion 必须是四段纯数字（x.x.x.x），
+; 不能带 "dev" 之类的后缀，所以单独用 AppVersionInfo 传入。
+#ifndef AppVersionInfo
+  #define AppVersionInfo "0.0.0.0"
+#endif
 #ifndef SourceDir
   #define SourceDir "..\build\windows\x64\runner\Release"
 #endif
@@ -54,11 +59,11 @@ AppPublisher={#AppPublisher}
 AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}/issues
 AppUpdatesURL={#AppURL}/releases
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#AppVersionInfo}
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppName} Setup
 VersionInfoProductName={#AppName}
-VersionInfoProductVersion={#AppVersion}
+VersionInfoProductVersion={#AppVersionInfo}
 DefaultDirName={localappdata}\Programs\ADBTools
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
