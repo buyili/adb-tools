@@ -10,7 +10,10 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    # windows-latest 自 2026-06 起默认 Visual Studio 2026；
+    # Flutter 3.35.7 只识别到 VS 2022，会回退成 "Visual Studio 16 2019" 生成器而报错。
+    # 这里固定在 windows-2022（VS 2022）。
+    runs-on: windows-2022
     steps:
       - name: Clone repository
         uses: actions/checkout@v4
