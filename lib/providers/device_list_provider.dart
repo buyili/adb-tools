@@ -8,6 +8,7 @@ import '../models/device.dart';
 class DeviceListNotifier extends ChangeNotifier {
   List<DeviceInfo> historyDevices = [];
   List<DeviceInfo> connectedDevices = [];
+  List<DeviceInfo> mdnsDevices = [];
   List<DeviceInfo> allDevices = [];
 
   void setHistoryDevices(List<Device> devices) {
@@ -23,6 +24,12 @@ class DeviceListNotifier extends ChangeNotifier {
 
   void setConnectedDevices(List<DeviceInfo> devices) {
     connectedDevices = devices;
+    _rebuild();
+  }
+
+  /// mDNS 发现到的、还没连上的设备
+  void setMdnsDevices(List<DeviceInfo> devices) {
+    mdnsDevices = devices;
     _rebuild();
   }
 
@@ -43,7 +50,11 @@ class DeviceListNotifier extends ChangeNotifier {
   ///
   /// 以 [aliases] 为准：镜像里没有该设备就清空自定义名称，回退显示设备真实名称。
   void applyAliases(Map<String, String> aliases) {
-    for (final device in [...connectedDevices, ...historyDevices]) {
+    for (final device in [
+      ...connectedDevices,
+      ...historyDevices,
+      ...mdnsDevices,
+    ]) {
       final alias = _lookupAlias(aliases, device);
       device.customName = alias;
     }
@@ -51,7 +62,7 @@ class DeviceListNotifier extends ChangeNotifier {
   }
 
   void _rebuild() {
-    allDevices = merge(connectedDevices, historyDevices);
+    allDevices = merge(connectedDevices, historyDevices, mdnsDevices);
     notifyListeners();
   }
 }
@@ -66,10 +77,12 @@ String? _lookupAlias(Map<String, String> aliases, Device device) {
 
 List<DeviceInfo> merge(
   List<DeviceInfo> connectedDeviceInfos,
-  List<DeviceInfo> historyDeviceInfos,
-) {
+  List<DeviceInfo> historyDeviceInfos, [
+  List<DeviceInfo> mdnsDeviceInfos = const [],
+]) {
   var tempC = connectedDeviceInfos.map((item) => item.clone()).toList();
   var tempH = historyDeviceInfos.map((item) => item.clone()).toList();
+  var tempM = mdnsDeviceInfos.map((item) => item.clone()).toList();
 
   if (tempC.isNotEmpty && tempH.isNotEmpty) {
     for (var connedItem in tempC) {
@@ -81,18 +94,43 @@ List<DeviceInfo> merge(
     }
   }
 
+  // mDNS 只用来发现「还没连上」的设备：已经连上的地址或设备不再重复列一遍
+  tempM = tempM.where((discovered) {
+    final sameAddress =
+        tempC.any((item) => item.serialNumber == discovered.serialNumber);
+    if (sameAddress) return false;
+    final hardwareId = discovered.hardwareId;
+    if (hardwareId != null && hardwareId.isNotEmpty) {
+      final alreadyConnected =
+          tempC.any((item) => item.hardwareId == hardwareId);
+      if (alreadyConnected) return false;
+    }
+    return true;
+  }).toList();
+
   var connectedTitle = DeviceInfo()
     ..isTitle = true
     ..name = 'Connected devices: ${tempC.length}';
+  var mdnsTitle = DeviceInfo()
+    ..isTitle = true
+    ..name = 'Discovered via mDNS: ${tempM.length}';
   var previouslyTitle = DeviceInfo()
     ..isTitle = true
     ..name = 'Previously connected devices: ${tempH.length}';
 
-  if (historyDeviceInfos.isEmpty && connectedDeviceInfos.isEmpty) {
+  if (historyDeviceInfos.isEmpty &&
+      connectedDeviceInfos.isEmpty &&
+      mdnsDeviceInfos.isEmpty) {
     return [connectedTitle, previouslyTitle];
   }
 
-  return [connectedTitle] + tempC + [previouslyTitle] + tempH;
+  return [
+    connectedTitle,
+    ...tempC,
+    if (tempM.isNotEmpty) ...[mdnsTitle, ...tempM],
+    previouslyTitle,
+    ...tempH,
+  ];
 }
 
 final deviceListNotifierProvider =
@@ -117,6 +155,9 @@ Future<void> refreshDeviceList(WidgetRef ref, {bool printOutput = true}) async {
 
   deviceListNotifier.setConnectedDevices(tempConnectedDevices);
 
+  // mDNS 发现局域网里开着无线调试的设备（只列还没连上的）
+  deviceListNotifier.setMdnsDevices(await _discoverMdnsDevices());
+
   var selectedDevice = ref.read(selectedDeviceProvider);
   if (selectedDevice != null) {
     var idx = tempConnectedDevices
@@ -129,6 +170,26 @@ Future<void> refreshDeviceList(WidgetRef ref, {bool printOutput = true}) async {
   deviceListNotifier.applyAliases(await Db.getDeviceAliases());
 
   _updateDbDevices(ref, tempConnectedDevices);
+}
+
+/// mDNS 发现的设备用一个独立的 state 标记，界面据此决定按钮
+const String mdnsDeviceState = 'mdns';
+
+/// 把 `adb mdns services` 的结果转成列表条目。
+///
+/// 地址当 serialNumber（connect 需要它），服务名里的手机序列号当 hardwareId，
+/// 这样连上之后能直接和已有记录按身份合并。
+Future<List<DeviceInfo>> _discoverMdnsDevices() async {
+  final services = await ADBUtils.mdnsServices();
+
+  return services.map((service) {
+    return DeviceInfo()
+      ..serialNumber = service.address
+      ..hardwareId = service.deviceSerial
+      ..state = mdnsDeviceState
+      ..wifi = true
+      ..model = service.deviceSerial ?? (service.needsPairing ? '无线调试' : 'TCP');
+  }).toList();
 }
 
 /// 本次运行已向手机端确认过自定义名称的 serial，避免 10 秒轮询反复起子进程。

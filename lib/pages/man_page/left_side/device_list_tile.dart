@@ -2,6 +2,7 @@ import 'package:adb_tools/components/copyable_text.dart';
 import 'package:adb_tools/models/device.dart';
 import 'package:adb_tools/models/scrcpy_related/scrcpy_config.dart';
 import 'package:adb_tools/providers/config_provider.dart';
+import 'package:adb_tools/providers/device_list_provider.dart';
 import 'package:adb_tools/utils/device_name.dart';
 import 'package:adb_tools/utils/scrspy_utils.dart';
 import 'package:flutter/material.dart';
@@ -65,6 +66,10 @@ class DeviceListTile extends ConsumerWidget {
     );
 
     Icon renderLeadingIcon() {
+      // mDNS 发现的设备：还没连上，但已经在局域网里找到了
+      if (device.state == mdnsDeviceState) {
+        return const Icon(Icons.wifi_find);
+      }
       if (device.connected) {
         return device.wifi
             ? const Icon(

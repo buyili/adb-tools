@@ -54,8 +54,17 @@ class _DeviceListState extends ConsumerState<DeviceList> {
 
   // connect to device by host and port
   void _onConnect(DeviceInfo device) async {
-    await ADBUtils.connect(device.serialNumber);
-    refreshDeviceList(ref);
+    final success = await ADBUtils.connect(device.serialNumber);
+    await refreshDeviceList(ref);
+    if (!success && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '连接 ${device.serialNumber} 失败，无线调试端口需要先在手机上完成配对',
+          ),
+        ),
+      );
+    }
   }
 
   // disconnect device on TCP/IP

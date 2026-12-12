@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:adb_tools/models/device.dart';
+import 'package:adb_tools/models/mdns_service.dart';
 import 'package:adb_tools/providers/app_provider.dart';
 import 'package:adb_tools/providers/output_text_model.dart';
 import 'package:adb_tools/utils/cmd_plus_wrap.dart';
@@ -84,6 +85,37 @@ class ADBUtils {
     cmdPlus.close();
 
     return devices;
+  }
+
+  /// 通过 mDNS 发现局域网里开了无线调试的设备。
+  ///
+  /// 不写进输出面板：这个命令会跟着 10 秒轮询跑，没必要刷屏。
+  /// 老版本 adb 需要安装 Bonjour 才有 mDNS，失败时返回空列表即可。
+  static Future<List<MdnsService>> mdnsServices() async {
+    final result = await runCmd(['mdns', 'services'], printOutput: false);
+
+    final services = <MdnsService>[];
+    final seen = <String>{};
+    if (result.error.isEmpty) {
+      for (final raw in result.output.split('\n')) {
+        final line = raw.trim();
+        if (line.isEmpty || line.startsWith('List of')) continue;
+        final parts = line.split(RegExp(r'\s+'));
+        if (parts.length < 3) continue;
+        final service = MdnsService(
+          name: parts[0],
+          type: parts[1],
+          address: parts[2],
+          deviceSerial: MdnsService.parseSerial(parts[0]),
+        );
+        if (!service.address.contains(':')) continue;
+        if (seen.add(service.key)) services.add(service);
+      }
+    }
+
+    cmdPlus.close();
+
+    return services;
   }
 
   // connect to a device
