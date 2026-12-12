@@ -319,6 +319,46 @@ class ADBUtils {
   }
 
   /*
+  设备硬件标识（用于把同一台设备的多个连接地址归并成一条记录）
+  */
+
+  /// 读取设备硬件标识。优先 ro.serialno（USB / WiFi 一致），
+  /// 取不到时退回 ro.boot.serialno，最后退回 android_id。
+  /// 返回 null 表示设备当前读不到（离线、未授权）。
+  static Future<String?> getDeviceHardwareId(String serialNumber) async {
+    for (final prop in const ['ro.serialno', 'ro.boot.serialno']) {
+      final result = await runCmd(
+        ['-s', serialNumber, 'shell', 'getprop', prop],
+        printOutput: false,
+      );
+      final value = result.output.trim();
+      if (value.isNotEmpty && value.toLowerCase() != 'unknown') {
+        cmdPlus.close();
+        return value;
+      }
+    }
+
+    final androidId = await runCmd(
+      [
+        '-s',
+        serialNumber,
+        'shell',
+        'settings',
+        'get',
+        'secure',
+        'android_id',
+      ],
+      printOutput: false,
+    );
+    cmdPlus.close();
+
+    final id = androidId.output.trim();
+    if (id.isEmpty || id.toLowerCase() == 'null') return null;
+    // 加前缀避免和历史设备序列号撞车
+    return 'android_id:$id';
+  }
+
+  /*
   设备自定义名称（保存在手机端 settings 里，跨电脑可恢复）
   */
 

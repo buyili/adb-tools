@@ -18,28 +18,25 @@ class DeviceListNotifier extends ChangeNotifier {
           ? devices as List<DeviceInfo>
           : devices.map((device) => DeviceInfo.fromDevice(device)).toList();
     }
-    allDevices = merge(connectedDevices, historyDevices);
-    notifyListeners();
+    _rebuild();
   }
 
   void setConnectedDevices(List<DeviceInfo> devices) {
     connectedDevices = devices;
-    allDevices = merge(connectedDevices, historyDevices);
-    notifyListeners();
+    _rebuild();
   }
 
   void addHistoryDevice(Device device) {
     device is DeviceInfo
         ? historyDevices.add(device)
         : historyDevices.add(DeviceInfo.fromDevice(device));
-    allDevices = merge(connectedDevices, historyDevices);
-    notifyListeners();
+    _rebuild();
   }
 
-  void removeHistoryDeviceById(String serialNumber) {
-    historyDevices.removeWhere((device) => device.serialNumber == serialNumber);
-    allDevices = merge(connectedDevices, historyDevices);
-    notifyListeners();
+  /// 删除历史设备。按设备身份删除，避免同一台设备残留旧地址的条目。
+  void removeHistoryDevice(Device device) {
+    historyDevices.removeWhere((item) => item.isSameDevice(device));
+    _rebuild();
   }
 
   /// 把本机镜像里的自定义名称套到已连接 / 历史设备上，并重新合并列表。
@@ -47,12 +44,24 @@ class DeviceListNotifier extends ChangeNotifier {
   /// 以 [aliases] 为准：镜像里没有该设备就清空自定义名称，回退显示设备真实名称。
   void applyAliases(Map<String, String> aliases) {
     for (final device in [...connectedDevices, ...historyDevices]) {
-      final alias = aliases[device.serialNumber]?.trim();
-      device.customName = (alias == null || alias.isEmpty) ? null : alias;
+      final alias = _lookupAlias(aliases, device);
+      device.customName = alias;
     }
+    _rebuild();
+  }
+
+  void _rebuild() {
     allDevices = merge(connectedDevices, historyDevices);
     notifyListeners();
   }
+}
+
+/// 取设备的自定义名称。优先按身份键查（地址变了也能命中），
+/// 再按地址兜底，兼容旧版本以地址为键写入的镜像。
+String? _lookupAlias(Map<String, String> aliases, Device device) {
+  final alias = aliases[device.identityKey] ?? aliases[device.serialNumber];
+  final trimmed = alias?.trim();
+  return (trimmed == null || trimmed.isEmpty) ? null : trimmed;
 }
 
 List<DeviceInfo> merge(
@@ -61,6 +70,16 @@ List<DeviceInfo> merge(
 ) {
   var tempC = connectedDeviceInfos.map((item) => item.clone()).toList();
   var tempH = historyDeviceInfos.map((item) => item.clone()).toList();
+
+  if (tempC.isNotEmpty && tempH.isNotEmpty) {
+    for (var connedItem in tempC) {
+      // 同一台设备可能因为地址变化在历史里留下旧地址的条目，按身份判断
+      var idx = tempH.indexWhere((device) => device.isSameDevice(connedItem));
+      if (idx == -1) continue;
+      tempH[idx].customName ??= connedItem.customName;
+      tempH.removeAt(idx);
+    }
+  }
 
   var connectedTitle = DeviceInfo()
     ..isTitle = true
@@ -71,15 +90,6 @@ List<DeviceInfo> merge(
 
   if (historyDeviceInfos.isEmpty && connectedDeviceInfos.isEmpty) {
     return [connectedTitle, previouslyTitle];
-  }
-
-  if (tempC.isNotEmpty && tempH.isNotEmpty) {
-    for (var connedItem in tempC) {
-      var idx = tempH.indexWhere(
-          (device) => device.serialNumber == connedItem.serialNumber);
-      if (idx == -1) continue;
-      tempH.removeAt(idx);
-    }
   }
 
   return [connectedTitle] + tempC + [previouslyTitle] + tempH;
@@ -94,7 +104,7 @@ final selectedDeviceProvider = StateProvider<DeviceInfo?>((ref) {
   return null;
 });
 
-void refreshDeviceList(WidgetRef ref, {bool printOutput = true}) async {
+Future<void> refreshDeviceList(WidgetRef ref, {bool printOutput = true}) async {
   final deviceListNotifier = ref.read(deviceListNotifierProvider);
   List<DeviceInfo> tempConnectedDevices =
       await ADBUtils.devices(printOutput: printOutput);
@@ -135,8 +145,7 @@ Future<void> _applyDeviceAliases(List<DeviceInfo> devices) async {
 
   // 1. 先套本机镜像，离线设备也能显示
   for (final device in devices) {
-    final cached = aliases[device.serialNumber]?.trim();
-    device.customName = (cached == null || cached.isEmpty) ? null : cached;
+    device.customName = _lookupAlias(aliases, device);
   }
 
   final pending = await Db.getPendingAliasSync();
@@ -144,13 +153,19 @@ Future<void> _applyDeviceAliases(List<DeviceInfo> devices) async {
   // 2. 在线设备：补写待同步名称，再探测一次手机端保存的名称
   for (final device in devices.where((device) => device.connected)) {
     final serial = device.serialNumber;
+    final deviceKey = device.identityKey;
 
-    if (pending.containsKey(serial)) {
-      final pendingName = pending[serial] ?? '';
+    final pendingKey = pending.containsKey(deviceKey)
+        ? deviceKey
+        : (pending.containsKey(serial) ? serial : null);
+
+    if (pendingKey != null) {
+      final pendingName = pending[pendingKey] ?? '';
       final pushed = await ADBUtils.setDeviceAlias(serial, pendingName);
       if (pushed) {
-        await Db.removePendingAliasSync(serial);
-        pending.remove(serial);
+        await Db.removePendingAliasSync(pendingKey);
+        if (pendingKey != deviceKey) await Db.removePendingAliasSync(deviceKey);
+        pending.remove(pendingKey);
         final name = pendingName.trim();
         device.customName = name.isEmpty ? null : name;
         _aliasProbedSerials.add(serial);
@@ -168,8 +183,8 @@ Future<void> _applyDeviceAliases(List<DeviceInfo> devices) async {
     final name = deviceAlias?.trim();
     if (name != null && name.isNotEmpty) {
       device.customName = name;
-      await Db.setDeviceAlias(serial, name, synced: true);
-      aliases[serial] = name;
+      await Db.setDeviceAlias(deviceKey, name, synced: true);
+      aliases[deviceKey] = name;
     }
   }
 }
@@ -184,14 +199,22 @@ Future<void> _enrichDeviceNames(List<DeviceInfo> devices) async {
       try {
         final (:brand, :marketName, :modelName) =
             await ADBUtils.getDeviceBrandMarketAndModel(device.serialNumber);
+        final hardwareId = await _resolveHardwareId(device.serialNumber);
         return (
           device: device,
           brand: brand,
           marketName: marketName,
           modelName: modelName,
+          hardwareId: hardwareId,
         );
       } catch (e) {
-        return (device: device, brand: null, marketName: null, modelName: null);
+        return (
+          device: device,
+          brand: null,
+          marketName: null,
+          modelName: null,
+          hardwareId: null,
+        );
       }
     }),
   );
@@ -207,47 +230,144 @@ Future<void> _enrichDeviceNames(List<DeviceInfo> devices) async {
     if (result.modelName != null && result.modelName!.isNotEmpty) {
       device.model = result.modelName;
     }
+    final hardwareId = result.hardwareId;
+    if (hardwareId != null && hardwareId.isNotEmpty) {
+      device.hardwareId = hardwareId;
+    }
   }
+}
+
+/// 本次运行已读过的硬件标识缓存：地址 -> hardwareId
+final Map<String, String?> _hardwareIdCache = {};
+
+/// 没读到的地址允许 30 秒后重试，避免设备刚上线时把 null 缓存成永久结果
+final Map<String, int> _hardwareIdRetryAt = {};
+
+/// 读取硬件标识，同一地址读到就不再查，避免 10 秒轮询反复起子进程。
+Future<String?> _resolveHardwareId(String serialNumber) async {
+  if (_hardwareIdCache.containsKey(serialNumber)) {
+    final cached = _hardwareIdCache[serialNumber];
+    if (cached != null && cached.isNotEmpty) return cached;
+    final retryAt = _hardwareIdRetryAt[serialNumber] ?? 0;
+    if (DateTime.now().millisecondsSinceEpoch < retryAt) return null;
+  }
+  final hardwareId = await ADBUtils.getDeviceHardwareId(serialNumber);
+  _hardwareIdCache[serialNumber] = hardwareId;
+  if (hardwareId == null || hardwareId.isEmpty) {
+    _hardwareIdRetryAt[serialNumber] =
+        DateTime.now().millisecondsSinceEpoch + 30 * 1000;
+  }
+  return hardwareId;
+}
+
+/// 把「同一台设备因地址变化产生的多条历史记录」合并成一条。
+///
+/// 只合并有硬件标识的记录；读不到标识的旧记录保持原样，等它下次连上补齐后再合并。
+({List<Device> devices, int removed}) mergeHistoryByIdentity(
+  List<Device> devices,
+) {
+  final result = <Device>[];
+  final indexByIdentity = <String, int>{};
+  var removed = 0;
+
+  for (final device in devices) {
+    final hardwareId = device.hardwareId;
+    if (hardwareId == null || hardwareId.isEmpty) {
+      result.add(device);
+      continue;
+    }
+
+    final idx = indexByIdentity[hardwareId];
+    if (idx == null) {
+      indexByIdentity[hardwareId] = result.length;
+      result.add(device);
+      continue;
+    }
+
+    // 保留先创建的那条，地址和时间取更新的
+    final keeper = result[idx];
+    if ((device.lastSeenAt ?? 0) >= (keeper.lastSeenAt ?? 0)) {
+      keeper
+        ..serialNumber = device.serialNumber
+        ..transportId = device.transportId
+        ..lastSeenAt = device.lastSeenAt;
+    }
+    keeper.customName ??= device.customName;
+    removed++;
+  }
+
+  return (devices: result, removed: removed);
 }
 
 void _updateDbDevices(
   WidgetRef ref,
   List<DeviceInfo> tempConnectedDevices,
 ) async {
-  if (tempConnectedDevices.isEmpty) return;
   var dbDevices = await Db.getSavedAdbDevice();
+  final now = DateTime.now().millisecondsSinceEpoch;
   bool needUpdate = false;
+
   for (var onlineDevice in tempConnectedDevices) {
-    var idx = dbDevices
-        .indexWhere((ele) => ele.serialNumber == onlineDevice.serialNumber);
+    // 只认真正在线的条目：offline / unauthorized 的占位地址会制造重复记录
+    if (onlineDevice.state != DeviceState.device.name) continue;
+
+    // 按身份查找：地址变了也能命中同一台设备的旧记录
+    var idx = dbDevices.indexWhere((ele) => ele.isSameDevice(onlineDevice));
 
     if (idx != -1) {
-      dbDevices[idx]
+      final saved = dbDevices[idx];
+      final changed = saved.serialNumber != onlineDevice.serialNumber ||
+          saved.hardwareId != onlineDevice.hardwareId ||
+          saved.brand != onlineDevice.brand ||
+          saved.marketName != onlineDevice.marketName ||
+          saved.model != onlineDevice.model;
+      saved
         ..serialNumber = onlineDevice.serialNumber
+        ..hardwareId = onlineDevice.hardwareId ?? saved.hardwareId
         ..product = onlineDevice.product
         ..model = onlineDevice.model
         ..device = onlineDevice.device
         ..transportId = onlineDevice.transportId
         ..brand = onlineDevice.brand
-        ..marketName = onlineDevice.marketName;
-      needUpdate = true;
+        ..marketName = onlineDevice.marketName
+        ..lastSeenAt = now;
+      // 只有内容真变了才落盘，避免每 10 秒写一次
+      if (changed) needUpdate = true;
     } else if (onlineDevice.wifi) {
       var newDevice = Device()
         ..serialNumber = onlineDevice.serialNumber
+        ..hardwareId = onlineDevice.hardwareId
         ..product = onlineDevice.product
         ..model = onlineDevice.model
         ..device = onlineDevice.device
         ..transportId = onlineDevice.transportId
         ..brand = onlineDevice.brand
-        ..marketName = onlineDevice.marketName;
+        ..marketName = onlineDevice.marketName
+        ..lastSeenAt = now;
       dbDevices.add(newDevice);
       needUpdate = true;
     }
   }
+
+  // 历史里可能残留同一台设备的多个地址，合并掉
+  final merged = mergeHistoryByIdentity(dbDevices);
+  dbDevices = merged.devices;
+  if (merged.removed > 0) needUpdate = true;
+
   if (!needUpdate) return;
-  Db.saveAdbDevice(dbDevices);
+  await Db.saveAdbDevice(dbDevices);
   final notifier = ref.read(deviceListNotifierProvider);
   notifier.setHistoryDevices(dbDevices);
   // 重新从数据库读出的设备会丢掉内存里的名称，这里再套一次镜像
   notifier.applyAliases(await Db.getDeviceAliases());
+
+  if (merged.removed > 0) {
+    debugPrint('已合并 ${merged.removed} 条重复的设备地址记录');
+    final context = ref.context;
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已合并 ${merged.removed} 条重复的设备记录')),
+      );
+    }
+  }
 }

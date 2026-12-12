@@ -74,10 +74,10 @@ class _DeviceListState extends ConsumerState<DeviceList> {
     showDeleteDialog(
       context,
       'Delete Device',
-      'Are you sure you want to delete ${device.serialNumber}?',
+      'Are you sure you want to delete ${deviceDisplayName(device)}?',
       () {
         final deviceListNotifier = ref.read(deviceListNotifierProvider);
-        deviceListNotifier.removeHistoryDeviceById(device.serialNumber);
+        deviceListNotifier.removeHistoryDevice(device);
         Db.saveAdbDevice(deviceListNotifier.historyDevices);
         // 自定义名称不随历史记录删除，设备重新连接后仍可显示
       },
@@ -106,7 +106,7 @@ class _DeviceListState extends ConsumerState<DeviceList> {
     if (device.connected) {
       synced = await ADBUtils.setDeviceAlias(device.serialNumber, trimmed);
     }
-    await Db.setDeviceAlias(device.serialNumber, trimmed, synced: synced);
+    await Db.setDeviceAlias(device.identityKey, trimmed, synced: synced);
 
     device.customName = trimmed.isEmpty ? null : trimmed;
     ref

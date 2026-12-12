@@ -36,24 +36,50 @@ class _LeftSideState extends ConsumerState<LeftSide> {
   // save ip address and port to isar
   void onSaveDeviceIPAddressToDB(String ip, String port,
       {bool showExistsSnackBar = true}) async {
-    // save ip address and port to isar
     var serialNumber = '$ip:$port';
-    bool exists = ref
-        .read(deviceListNotifierProvider)
-        .historyDevices
-        .any((device) => device.serialNumber == serialNumber);
-    if (exists) {
-      if (showExistsSnackBar) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$serialNumber already exists.')),
-        );
-      }
-    } else {
-      var newDevice = Device()..serialNumber = serialNumber;
-      var deviceListNotifier = ref.read(deviceListNotifierProvider);
-      deviceListNotifier.addHistoryDevice(newDevice);
-      Db.saveAdbDevice(deviceListNotifier.historyDevices);
+    var notifier = ref.read(deviceListNotifierProvider);
+    var history = notifier.historyDevices;
+
+    // 设备刚连上时能读到硬件标识，用它判断是不是同一台设备（换了地址也算同一台）
+    var hardwareId = '';
+    var connectedIdx = notifier.connectedDevices
+        .indexWhere((device) => device.serialNumber == serialNumber);
+    if (connectedIdx != -1) {
+      hardwareId = notifier.connectedDevices[connectedIdx].hardwareId ?? '';
     }
+
+    var existsIdx = history.indexWhere((device) =>
+        device.serialNumber == serialNumber ||
+        (hardwareId.isNotEmpty && device.hardwareId == hardwareId));
+
+    if (existsIdx != -1) {
+      var existing = history[existsIdx];
+      if (existing.serialNumber == serialNumber) {
+        // 地址也一样，说明记录已存在
+        if (showExistsSnackBar) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('$serialNumber already exists.')),
+          );
+        }
+        return;
+      }
+
+      // 同一台设备换了地址：只刷新地址，不新增记录
+      existing
+        ..serialNumber = serialNumber
+        ..hardwareId = hardwareId.isNotEmpty ? hardwareId : existing.hardwareId
+        ..lastSeenAt = DateTime.now().millisecondsSinceEpoch;
+      notifier.setHistoryDevices(history);
+      Db.saveAdbDevice(history);
+      return;
+    }
+
+    var newDevice = Device()
+      ..serialNumber = serialNumber
+      ..hardwareId = hardwareId.isNotEmpty ? hardwareId : null
+      ..lastSeenAt = DateTime.now().millisecondsSinceEpoch;
+    notifier.addHistoryDevice(newDevice);
+    Db.saveAdbDevice(notifier.historyDevices);
   }
 
   // open port for use adb over Wi-Fi

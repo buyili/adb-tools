@@ -13,6 +13,27 @@ class Device {
   /// 用户自定义的设备名称。为空表示未自定义，展示时回退到设备真实名称。
   String? customName;
 
+  /// 设备硬件标识（ro.serialno / ro.boot.serialno / android_id），
+  /// WiFi 连接时地址会变，这个值不变，用来判断是不是同一台设备。
+  String? hardwareId;
+
+  /// 最近一次成功连接的时间戳（毫秒）
+  int? lastSeenAt;
+
+  /// 历史记录的唯一键：优先硬件标识，读不到时退回连接地址
+  String get identityKey =>
+      (hardwareId != null && hardwareId!.isNotEmpty) ? hardwareId! : serialNumber;
+
+  /// 是否指向同一台设备。双方都有硬件标识时以它为准，否则退回地址比较。
+  bool isSameDevice(Device other) {
+    final mine = hardwareId;
+    final theirs = other.hardwareId;
+    if (mine != null && mine.isNotEmpty && theirs != null && theirs.isNotEmpty) {
+      return mine == theirs;
+    }
+    return serialNumber == other.serialNumber;
+  }
+
   Device({
     this.serialNumber = '',
     this.product,
@@ -22,6 +43,8 @@ class Device {
     this.brand,
     this.marketName,
     this.customName,
+    this.hardwareId,
+    this.lastSeenAt,
   });
 
   Map<String, dynamic> toMap() {
@@ -34,6 +57,8 @@ class Device {
       'brand': brand,
       'marketName': marketName,
       'customName': customName,
+      'hardwareId': hardwareId,
+      'lastSeenAt': lastSeenAt,
     };
   }
 
@@ -47,6 +72,8 @@ class Device {
       brand: map['brand']?.toString(),
       marketName: map['marketName']?.toString(),
       customName: map['customName']?.toString(),
+      hardwareId: map['hardwareId']?.toString(),
+      lastSeenAt: int.tryParse(map['lastSeenAt']?.toString() ?? ''),
     );
   }
 
@@ -64,6 +91,8 @@ class Device {
     String? brand,
     String? marketName,
     String? customName,
+    String? hardwareId,
+    int? lastSeenAt,
   }) {
     return Device(
       serialNumber: serialNumber ?? this.serialNumber,
@@ -74,12 +103,14 @@ class Device {
       brand: brand ?? this.brand,
       marketName: marketName ?? this.marketName,
       customName: customName ?? this.customName,
+      hardwareId: hardwareId ?? this.hardwareId,
+      lastSeenAt: lastSeenAt ?? this.lastSeenAt,
     );
   }
 
   @override
   String toString() {
-    return 'Device{serialNumber: $serialNumber, product: $product, model: $model, device: $device, transportId: $transportId, brand: $brand, marketName: $marketName, customName: $customName}';
+    return 'Device{serialNumber: $serialNumber, product: $product, model: $model, device: $device, transportId: $transportId, brand: $brand, marketName: $marketName, customName: $customName, hardwareId: $hardwareId, lastSeenAt: $lastSeenAt}';
   }
 }
 
@@ -111,6 +142,8 @@ class DeviceInfo extends Device {
       ..brand = device.brand
       ..marketName = device.marketName
       ..customName = device.customName
+      ..hardwareId = device.hardwareId
+      ..lastSeenAt = device.lastSeenAt
       ..wifi = true
       ..isHistory = true;
   }
@@ -126,6 +159,8 @@ class DeviceInfo extends Device {
       ..brand = brand
       ..marketName = marketName
       ..customName = customName
+      ..hardwareId = hardwareId
+      ..lastSeenAt = lastSeenAt
       ..name = name
       ..wifi = wifi
       ..connected = connected
