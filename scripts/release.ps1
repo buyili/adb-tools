@@ -170,8 +170,13 @@ if ($SkipBuild) {
     Info "flutter build windows --release"
     $env:FLUTTER_SUPPRESS_ANALYTICS = 'true'
     $flutterLog = Join-Path $env:TEMP "flutter_build_$(Get-Random).log"
+    # Resolve the full path first: starting "flutter.bat" by bare name with
+    # UseShellExecute=false can land on a stale copy, whose FLUTTER_ROOT check
+    # then fails with "not a clone of the GitHub project".
+    $flutterCmd = Get-Command 'flutter.bat' -ErrorAction SilentlyContinue
+    if (-not $flutterCmd) { Fail "flutter.bat not found in PATH" }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = "flutter.bat"
+    $psi.FileName = $flutterCmd.Source
     $psi.Arguments = "--no-version-check build windows --release"
     $psi.WorkingDirectory = (Get-Location).Path
     $psi.RedirectStandardOutput = $true
