@@ -250,16 +250,35 @@ DeviceInfo _mdnsServiceToDevice(MdnsService service) {
     ..model = service.deviceSerial ?? (service.needsPairing ? '无线调试' : 'TCP');
 }
 
-/// 上一轮扫描是否还在跑。10 秒轮询和手动扫描可能撞在一起，
+/// mDNS 自动扫描的间隔。
+///
+/// 设备列表是 10 秒刷新一次，但 mDNS 每轮都要起一个 adb 子进程，
+/// 没必要跟得这么紧：局域网里有没有新设备，30 秒完全够用。
+const Duration _mdnsScanInterval = Duration(seconds: 30);
+
+/// 上一轮扫描是否还在跑。轮询和手动扫描可能撞在一起，
 /// 靠它跳过重复调用，避免同时起多个 adb 子进程。
 bool _mdnsScanInFlight = false;
 
+/// 上次扫描的开始时间，用来做 30 秒节流
+DateTime? _mdnsLastScanAt;
+
 /// 扫一次 mDNS，并把过程状态写进 [notifier]。
 ///
+/// [force] 为 true 时忽略 30 秒节流（手动点刷新按钮走这条）。
 /// 失败时保留上一次的结果列表：偶发的扫描失败不该把已经列出来的设备清空。
-Future<void> _scanMdns(DeviceListNotifier notifier) async {
+Future<void> _scanMdns(DeviceListNotifier notifier, {bool force = false}) async {
   if (_mdnsScanInFlight) return;
+
+  final lastScanAt = _mdnsLastScanAt;
+  if (!force &&
+      lastScanAt != null &&
+      DateTime.now().difference(lastScanAt) < _mdnsScanInterval) {
+    return;
+  }
+
   _mdnsScanInFlight = true;
+  _mdnsLastScanAt = DateTime.now();
 
   final startedAt = DateTime.now();
   notifier.setMdnsScanStatus(
@@ -295,7 +314,7 @@ Future<void> _scanMdns(DeviceListNotifier notifier) async {
 
 /// 手动触发一次 mDNS 扫描（标题右侧的刷新按钮用），不影响其它列表数据
 Future<void> scanMdnsNow(WidgetRef ref) async {
-  await _scanMdns(ref.read(deviceListNotifierProvider));
+  await _scanMdns(ref.read(deviceListNotifierProvider), force: true);
 }
 
 /// 本次运行已向手机端确认过自定义名称的 serial，避免 10 秒轮询反复起子进程。

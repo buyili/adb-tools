@@ -264,6 +264,7 @@ class _MdnsStatusBadge extends StatelessWidget {
           '扫描成功，发现 ${status.found} 条广播（已连接的设备不会列在这里）',
           if (age != null) '上次扫描：${_agoText(age)}',
           if (duration != null) '耗时 ${duration.inMilliseconds} ms',
+          '自动扫描间隔 30 秒，也可点右侧按钮立即扫描',
         ].join('\n');
       case MdnsScanState.failed:
         return 'mDNS 扫描失败\n${status.error ?? '未知错误'}';
