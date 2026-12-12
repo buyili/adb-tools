@@ -430,6 +430,21 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
     await ADBUtils.runCmd(args);
   }
 
+  /// 重跑日志里的某条命令：复用与 Execute 相同的解析 + 执行流程，
+  /// 命令串里已固化的 `-s <serial>` 不再叠加当前选中设备。
+  Future<void> _rerunCommand(String fullCmd) async {
+    await _toggleExecute(fullCmd);
+  }
+
+  /// 回填：把日志命令填回输入框并聚焦，用户可修改后再按 Execute。
+  void _fillCommand(String fullCmd) {
+    _textController.value = TextEditingValue(
+      text: fullCmd,
+      selection: TextSelection.collapsed(offset: fullCmd.length),
+    );
+    _commandFocusNode.requestFocus();
+  }
+
   void onClear() {
     ref.read(outputTextProvider).clear();
   }
@@ -584,8 +599,11 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
           ],
         ),
         const SizedBox(height: 10.0),
-        const Expanded(
-          child: OutputView(),
+        Expanded(
+          child: OutputView(
+            onRerun: _rerunCommand,
+            onFill: _fillCommand,
+          ),
         ),
       ],
     );
