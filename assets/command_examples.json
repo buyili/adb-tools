@@ -11,6 +11,14 @@
         "needDevice": false
     },
     {
+        "args": "mdns check",
+        "needDevice": false
+    },
+    {
+        "args": "mdns services",
+        "needDevice": false
+    },
+    {
         "args": "shell wm size",
         "needDevice": true
     },
