@@ -290,45 +290,62 @@ class _MdnsStatusBadge extends StatelessWidget {
     return Tooltip(
       message: _tooltip,
       waitDuration: const Duration(milliseconds: 400),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (scanning)
-            SizedBox(
-              width: 11,
-              height: 11,
-              child: CircularProgressIndicator(strokeWidth: 1.6, color: color),
-            )
-          else
-            Icon(
-              failed ? Icons.error_outline : Icons.wifi_find,
-              size: 12,
-              color: color,
+      // 和标题钉成同一个高度，两边盒子等高才谈得上居中
+      child: SizedBox(
+        height: kSectionTitleHeight,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            if (scanning)
+              SizedBox(
+                width: 11,
+                height: 11,
+                child: CircularProgressIndicator(strokeWidth: 1.6, color: color),
+              )
+            else
+              Icon(
+                failed ? Icons.error_outline : Icons.wifi_find,
+                size: 12,
+                color: color,
+              ),
+            const SizedBox(width: 4),
+            Text(
+              _label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                // 行盒按字号本身算，不再用 1.1 的额外留白
+                height: 1.0,
+                fontWeight: FontWeight.w500,
+                color: color,
+              ),
             ),
-          const SizedBox(width: 4),
-          Text(
-            _label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              height: 1.1,
-              fontWeight: FontWeight.w500,
-              color: color,
+            // 不用 IconButton：它自带的最小点击区和内部留白会把整行撑高、
+            // 内容也偏下，这里用固定 padding 自己控制盒子
+            Tooltip(
+              message: '立即扫描 mDNS',
+              child: MouseRegion(
+                cursor: scanning
+                    ? SystemMouseCursors.basic
+                    : SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: scanning ? null : onRefresh,
+                  behavior: HitTestBehavior.opaque,
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.refresh,
+                      size: 14,
+                      color: scanning ? color.withValues(alpha: 0.4) : color,
+                    ),
+                  ),
+                ),
+              ),
             ),
-          ),
-          IconButton(
-            // 10 秒轮询的空档里可以手动扫一次
-            onPressed: scanning ? null : onRefresh,
-            icon: const Icon(Icons.refresh),
-            iconSize: 14,
-            visualDensity: VisualDensity.compact,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
-            color: color,
-            tooltip: '立即扫描 mDNS',
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
