@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:adb_tools/db/db.dart';
 import 'package:adb_tools/models/device.dart';
 import 'package:adb_tools/providers/device_list_provider.dart';
@@ -220,14 +222,59 @@ class _DeviceListState extends ConsumerState<DeviceList> {
 ///
 /// 「No devices」和「Error」是两种不同的失败：前者是扫通了没有设备，
 /// 后者是这台 adb 根本跑不了 mdns，原因放在 tooltip 里。
-class _MdnsStatusBadge extends StatelessWidget {
+class _MdnsStatusBadge extends StatefulWidget {
   final MdnsScanStatus status;
   final VoidCallback onRefresh;
 
   const _MdnsStatusBadge({required this.status, required this.onRefresh});
 
+  @override
+  State<_MdnsStatusBadge> createState() => _MdnsStatusBadgeState();
+}
+
+class _MdnsStatusBadgeState extends State<_MdnsStatusBadge> {
+  /// 秒级计时器：只为让「Updated Ns ago」自己往前跳，
+  /// status.age 本身就是实时算的，缺的正是每秒一次的重建
+  Timer? _ticker;
+
+  MdnsScanStatus get _status => widget.status;
+
+  /// 只有扫完的状态（ok / empty）才需要走秒，其他状态不空转
+  bool get _needsTick =>
+      _status.state == MdnsScanState.ok ||
+      _status.state == MdnsScanState.empty;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncTicker();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MdnsStatusBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncTicker();
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  void _syncTicker() {
+    if (_needsTick && _ticker == null) {
+      _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else if (!_needsTick && _ticker != null) {
+      _ticker!.cancel();
+      _ticker = null;
+    }
+  }
+
   String get _label {
-    switch (status.state) {
+    switch (_status.state) {
       case MdnsScanState.idle:
         return 'Not scanned';
       case MdnsScanState.scanning:
@@ -235,7 +282,7 @@ class _MdnsStatusBadge extends StatelessWidget {
       case MdnsScanState.ok:
         // 条数已经写在左边标题里，这里只显示「上次扫完多久之前」，
         // 避免出现标题 0 条、徽标却说 N found 的对不上
-        final age = status.age;
+        final age = _status.age;
         return age == null ? 'Up to date' : 'Updated ${_agoShort(age)}';
       case MdnsScanState.empty:
         return 'No devices';
@@ -244,6 +291,7 @@ class _MdnsStatusBadge extends StatelessWidget {
     }
   }
 
+
   static String _agoShort(Duration age) {
     if (age.inSeconds < 60) return '${age.inSeconds}s ago';
     if (age.inMinutes < 60) return '${age.inMinutes}m ago';
@@ -251,23 +299,23 @@ class _MdnsStatusBadge extends StatelessWidget {
   }
 
   String get _tooltip {
-    switch (status.state) {
+    switch (_status.state) {
       case MdnsScanState.idle:
         return 'mDNS 还没有扫描过';
       case MdnsScanState.scanning:
         return '正在扫描局域网内的无线调试设备…';
       case MdnsScanState.ok:
       case MdnsScanState.empty:
-        final age = status.age;
-        final duration = status.duration;
+        final age = _status.age;
+        final duration = _status.duration;
         return [
-          '扫描成功，发现 ${status.found} 条广播（已连接的设备不会列在这里）',
+          '扫描成功，发现 ${_status.found} 条广播（已连接的设备不会列在这里）',
           if (age != null) '上次扫描：${_agoText(age)}',
           if (duration != null) '耗时 ${duration.inMilliseconds} ms',
           '自动扫描间隔 30 秒，也可点右侧按钮立即扫描',
         ].join('\n');
       case MdnsScanState.failed:
-        return 'mDNS 扫描失败\n${status.error ?? '未知错误'}';
+        return 'mDNS 扫描失败\n${_status.error ?? '未知错误'}';
     }
   }
 
@@ -280,8 +328,8 @@ class _MdnsStatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final failed = status.state == MdnsScanState.failed;
-    final scanning = status.state == MdnsScanState.scanning;
+    final failed = _status.state == MdnsScanState.failed;
+    final scanning = _status.state == MdnsScanState.scanning;
 
     final color = failed
         ? colorScheme.error.withValues(alpha: 0.8)
@@ -331,7 +379,7 @@ class _MdnsStatusBadge extends StatelessWidget {
                     ? SystemMouseCursors.basic
                     : SystemMouseCursors.click,
                 child: GestureDetector(
-                  onTap: scanning ? null : onRefresh,
+                  onTap: scanning ? null : widget.onRefresh,
                   behavior: HitTestBehavior.opaque,
                   child: Padding(
                     padding: const EdgeInsets.all(4),
