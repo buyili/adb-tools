@@ -520,6 +520,10 @@ void _updateDbDevices(
     // 只认真正在线的条目：offline / unauthorized 的占位地址会制造重复记录
     if (onlineDevice.state != DeviceState.device.name) continue;
 
+    // adb server 自动 mDNS 连出来的服务名 transport 不当作可用地址，
+    // 否则会把历史记录里的 ip:port 覆盖成服务名（devices() 里已过滤，这里兜底）
+    if (ADBUtils.isMdnsTransportSerial(onlineDevice.serialNumber)) continue;
+
     // 按身份查找：地址变了也能命中同一台设备的旧记录
     var idx = dbDevices.indexWhere((ele) => ele.isSameDevice(onlineDevice));
 
@@ -565,6 +569,17 @@ void _updateDbDevices(
   final merged = mergeHistoryByIdentity(dbDevices);
   dbDevices = merged.devices;
   if (merged.removed > 0) needUpdate = true;
+
+  // 早期版本把 adb 自动 mDNS 连出来的服务名当地址存进了历史，这类记录
+  // 的 serialNumber 不是可用地址（connect 会失败），也没法按身份合并，直接清掉
+  final validDevices = dbDevices
+      .where((ele) => !ADBUtils.isMdnsTransportSerial(ele.serialNumber))
+      .toList();
+  if (validDevices.length != dbDevices.length) {
+    debugPrint('已清理 ${dbDevices.length - validDevices.length} 条 mDNS 服务名记录');
+    dbDevices = validDevices;
+    needUpdate = true;
+  }
 
   if (!needUpdate) return;
   await Db.saveAdbDevice(dbDevices);

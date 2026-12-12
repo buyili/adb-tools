@@ -103,6 +103,11 @@ class ADBUtils {
       var matches = pattern.allMatches(result.output);
       for (var match in matches) {
         var serialNumber = match.group(1).toString();
+        // adb server 自带 mDNS 自动连接：发现手机广播后会自己建一条 transport，
+        // 名字是服务名（xxx._adb-tls-connect._tcp），不是 ip:port。
+        // 这是「发现」的重复劳动，本 App 的 mDNS 分区已经负责这件事，
+        // 留着会被当成同一台设备的「新地址」，把历史记录里的真实地址覆盖掉。
+        if (isMdnsTransportSerial(serialNumber)) continue;
         var state = match.group(2).toString();
         var deviceInfo = DeviceInfo()
           ..serialNumber = serialNumber
@@ -120,6 +125,16 @@ class ADBUtils {
     cmdPlus.close();
 
     return devices;
+  }
+
+  /// 判断一个 serial 是不是 adb server 自动 mDNS 连接造出来的「服务名地址」
+  ///
+  /// 形如 `adb-bb0c022c-Pj0nX2._adb-tls-connect._tcp`：
+  /// 前段是手机广播的服务名，后段是固定服务类型，不是可以直接 connect 的地址。
+  static bool isMdnsTransportSerial(String serialNumber) {
+    final lower = serialNumber.toLowerCase();
+    return lower.endsWith('._adb-tls-connect._tcp') ||
+        lower.endsWith('._adb-tcp-connect._tcp');
   }
 
   /// 通过 mDNS 发现局域网里开了无线调试的设备。
