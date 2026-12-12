@@ -175,6 +175,9 @@ class ADBUtils {
         deviceSerial: MdnsService.parseSerial(parts[0]),
       );
       if (!service.address.contains(':')) continue;
+      // 地址没解析出来的广播会报 0.0.0.0（或回环），这种 connect 必然失败，别放进列表
+      final host = service.address.split(':').first;
+      if (host.isEmpty || host == '0.0.0.0' || host == '127.0.0.1') continue;
       if (seen.add(service.key)) services.add(service);
     }
 
