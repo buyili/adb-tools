@@ -321,6 +321,29 @@ Future<String?> _resolveHardwareId(String serialNumber) async {
   return hardwareId;
 }
 
+/// 同一地址下如果既有带硬件标识的记录、又有不带的历史记录（早期竞态留下的），
+/// 把标识补齐，让它们能被身份合并去掉。返回补齐的条数。
+int propagateHardwareIdByAddress(List<Device> devices) {
+  final byAddress = <String, String>{};
+  for (final device in devices) {
+    final hardwareId = device.hardwareId;
+    if (hardwareId != null && hardwareId.isNotEmpty) {
+      byAddress[device.serialNumber] = hardwareId;
+    }
+  }
+
+  var filled = 0;
+  for (final device in devices) {
+    final hardwareId = device.hardwareId;
+    if (hardwareId != null && hardwareId.isNotEmpty) continue;
+    final known = byAddress[device.serialNumber];
+    if (known == null) continue;
+    device.hardwareId = known;
+    filled++;
+  }
+  return filled;
+}
+
 /// 把「同一台设备因地址变化产生的多条历史记录」合并成一条。
 ///
 /// 只合并有硬件标识的记录；读不到标识的旧记录保持原样，等它下次连上补齐后再合并。
@@ -409,6 +432,9 @@ void _updateDbDevices(
       needUpdate = true;
     }
   }
+
+  // 同地址重复的记录先把硬件标识补齐，才能被身份合并带走
+  if (propagateHardwareIdByAddress(dbDevices) > 0) needUpdate = true;
 
   // 历史里可能残留同一台设备的多个地址，合并掉
   final merged = mergeHistoryByIdentity(dbDevices);

@@ -7,11 +7,17 @@ const String defaultPort = '5555';
 class TopForm extends StatefulWidget {
   final Function onSubmit;
   final Function onSave;
+  final VoidCallback? onPair;
+  final TextEditingController? ipController;
+  final TextEditingController? portController;
 
   const TopForm({
     super.key,
     required this.onSubmit,
     required this.onSave,
+    this.onPair,
+    this.ipController,
+    this.portController,
   });
 
   @override
@@ -20,8 +26,20 @@ class TopForm extends StatefulWidget {
 
 class _TopFormState extends State<TopForm> {
   final _formKey = GlobalKey<FormState>();
-  final _ipController = TextEditingController();
-  final _portController = TextEditingController();
+  final _ownIpController = TextEditingController();
+  final _ownPortController = TextEditingController();
+
+  TextEditingController get _ipController =>
+      widget.ipController ?? _ownIpController;
+  TextEditingController get _portController =>
+      widget.portController ?? _ownPortController;
+
+  @override
+  void dispose() {
+    _ownIpController.dispose();
+    _ownPortController.dispose();
+    super.dispose();
+  }
 
   List<String> getIpAndPort() {
     var ip = '';
@@ -108,6 +126,16 @@ class _TopFormState extends State<TopForm> {
             icon: const Icon(Icons.save),
             label: const Text('Save'),
           ),
+
+          const SizedBox(width: 10.0),
+
+          // pair button：无线调试需要先配对才能连接
+          if (widget.onPair != null)
+            OutlinedButton.icon(
+              onPressed: widget.onPair,
+              icon: const Icon(Icons.password),
+              label: const Text('Pair'),
+            ),
         ],
       ),
     );

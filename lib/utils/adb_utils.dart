@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:adb_tools/models/device.dart';
@@ -11,6 +12,27 @@ import 'package:cross_file/cross_file.dart';
 import '../models/cmd_task.dart';
 
 typedef ArgsSerializeCallback = String Function(List<String> args);
+
+/// 无线调试配对的结果
+class PairOutcome {
+  final bool success;
+
+  /// 给用户看的结果说明（失败时是原因）
+  final String message;
+
+  /// 配对用的 host:port（配对端口，不能直接用来 connect）
+  final String host;
+
+  /// 配对输出 guid 里的手机序列号，如 `adb-bb0c022c-Pj0nX2` 中的 `bb0c022c`
+  final String? deviceSerial;
+
+  const PairOutcome({
+    required this.success,
+    required this.message,
+    required this.host,
+    this.deviceSerial,
+  });
+}
 
 class ADBUtils {
   static final cmdPlus = CmdPlusWrap();
@@ -136,6 +158,79 @@ class ADBUtils {
     cmdPlus.close();
 
     return result.output.contains('disconnected ');
+  }
+
+  /// 无线调试配对：`adb pair <host:port> <code>`
+  ///
+  /// [host] 必须是手机「使用配对码配对设备」弹窗里显示的 IP:端口，
+  /// 和「无线调试」主页面的连接端口不是一个数。配对成功只代表建立了信任，
+  /// 还需要对连接端口执行一次 [connect]。
+  ///
+  /// 配对码会写进命令行，所以输出面板里用 * 脱敏，避免明文留在日志里。
+  static Future<PairOutcome> pair(String host, String code) async {
+    CmdPlusResult result;
+    try {
+      result = await runCmd(
+        ['pair', host, code],
+        argsSerialize: (_) => 'pair $host ******',
+      ).timeout(const Duration(seconds: 25));
+    } on TimeoutException {
+      cmdPlus.close();
+      return PairOutcome(
+        success: false,
+        message: '配对超时，请确认手机端配对弹窗没有关闭后重试',
+        host: host,
+      );
+    } catch (e) {
+      cmdPlus.close();
+      return PairOutcome(success: false, message: '配对失败：$e', host: host);
+    }
+
+    final text = '${result.output}\n${result.error}';
+    cmdPlus.close();
+
+    final serial =
+        RegExp(r'guid=adb-([^-\]\s]+)').firstMatch(text)?.group(1)?.trim();
+
+    if (text.contains('Successfully paired')) {
+      return PairOutcome(
+        success: true,
+        message: '配对成功',
+        host: host,
+        deviceSerial: serial,
+      );
+    }
+
+    return PairOutcome(
+      success: false,
+      message: _pairFailureMessage(text),
+      host: host,
+    );
+  }
+
+  /// 把 adb pair 的报错翻成用户能行动的提示
+  static String _pairFailureMessage(String text) {
+    final lower = text.toLowerCase();
+    if (lower.contains('wrong pairing code') || lower.contains('wrong')) {
+      return '配对码不正确，请在手机上重新打开配对码弹窗，核对 6 位验证码';
+    }
+    if (lower.contains('already paired') || lower.contains('known device')) {
+      return '这台设备已经配对过了，直接点 Connect 连接即可';
+    }
+    if (lower.contains('10061') ||
+        lower.contains('refused') ||
+        lower.contains('failed to connect') ||
+        lower.contains('cannot connect')) {
+      return '连不上该端口，确认填的是「配对端口」，且手机端配对弹窗还开着';
+    }
+    if (lower.contains('protocol fault')) {
+      return '手机端无线调试没有开启，或端口填错了';
+    }
+    final first = text
+        .trim()
+        .split('\n')
+        .firstWhere((line) => line.trim().isNotEmpty, orElse: () => '');
+    return first.isEmpty ? '配对失败，请重试' : first.trim();
   }
 
   static Future<void> install(

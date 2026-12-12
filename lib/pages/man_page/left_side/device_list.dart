@@ -12,9 +12,13 @@ import 'device_list_tile.dart';
 class DeviceList extends ConsumerStatefulWidget {
   final Function(DeviceInfo) onGetIpAndConnect;
 
+  /// 连接失败时引导用户去配对（无线调试场景）
+  final Function(String ip)? onPair;
+
   const DeviceList({
     super.key,
     required this.onGetIpAndConnect,
+    this.onPair,
   });
 
   @override
@@ -56,15 +60,21 @@ class _DeviceListState extends ConsumerState<DeviceList> {
   void _onConnect(DeviceInfo device) async {
     final success = await ADBUtils.connect(device.serialNumber);
     await refreshDeviceList(ref);
-    if (!success && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '连接 ${device.serialNumber} 失败，无线调试端口需要先在手机上完成配对',
-          ),
-        ),
-      );
-    }
+    if (success || !mounted) return;
+
+    // 无线调试的连接端口要先配对，连不上时直接把用户引到配对入口
+    final ip = device.serialNumber.split(':').first;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('无法连接 ${device.serialNumber}'),
+        action: widget.onPair == null
+            ? null
+            : SnackBarAction(
+                label: '去配对',
+                onPressed: () => widget.onPair!(ip),
+              ),
+      ),
+    );
   }
 
   // disconnect device on TCP/IP
