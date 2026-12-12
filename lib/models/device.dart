@@ -10,6 +10,9 @@ class Device {
   String? brand;
   String? marketName;
 
+  /// 用户自定义的设备名称。为空表示未自定义，展示时回退到设备真实名称。
+  String? customName;
+
   Device({
     this.serialNumber = '',
     this.product,
@@ -18,6 +21,7 @@ class Device {
     this.transportId,
     this.brand,
     this.marketName,
+    this.customName,
   });
 
   Map<String, dynamic> toMap() {
@@ -29,6 +33,7 @@ class Device {
       'transportId': transportId,
       'brand': brand,
       'marketName': marketName,
+      'customName': customName,
     };
   }
 
@@ -41,6 +46,7 @@ class Device {
       transportId: map['transportId']?.toString(),
       brand: map['brand']?.toString(),
       marketName: map['marketName']?.toString(),
+      customName: map['customName']?.toString(),
     );
   }
 
@@ -57,6 +63,7 @@ class Device {
     String? transportId,
     String? brand,
     String? marketName,
+    String? customName,
   }) {
     return Device(
       serialNumber: serialNumber ?? this.serialNumber,
@@ -66,12 +73,13 @@ class Device {
       transportId: transportId ?? this.transportId,
       brand: brand ?? this.brand,
       marketName: marketName ?? this.marketName,
+      customName: customName ?? this.customName,
     );
   }
 
   @override
   String toString() {
-    return 'Device{serialNumber: $serialNumber, product: $product, model: $model, device: $device, transportId: $transportId, brand: $brand, marketName: $marketName}';
+    return 'Device{serialNumber: $serialNumber, product: $product, model: $model, device: $device, transportId: $transportId, brand: $brand, marketName: $marketName, customName: $customName}';
   }
 }
 
@@ -102,6 +110,7 @@ class DeviceInfo extends Device {
       ..transportId = device.transportId
       ..brand = device.brand
       ..marketName = device.marketName
+      ..customName = device.customName
       ..wifi = true
       ..isHistory = true;
   }
@@ -116,6 +125,7 @@ class DeviceInfo extends Device {
       ..transportId = transportId
       ..brand = brand
       ..marketName = marketName
+      ..customName = customName
       ..name = name
       ..wifi = wifi
       ..connected = connected

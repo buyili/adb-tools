@@ -2,6 +2,7 @@ import 'package:adb_tools/components/copyable_text.dart';
 import 'package:adb_tools/models/device.dart';
 import 'package:adb_tools/models/scrcpy_related/scrcpy_config.dart';
 import 'package:adb_tools/providers/config_provider.dart';
+import 'package:adb_tools/utils/device_name.dart';
 import 'package:adb_tools/utils/scrspy_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +17,8 @@ class DeviceListTile extends ConsumerWidget {
   final Function()? onGetIpAndConnect;
   final Function()? onStartShizuku;
   final Function()? onStartBrevent;
+  final Function()? onRename;
+  final Function()? onClearAlias;
   final bool isSelected;
 
   const DeviceListTile({
@@ -30,6 +33,8 @@ class DeviceListTile extends ConsumerWidget {
     this.onGetIpAndConnect,
     this.onStartShizuku,
     this.onStartBrevent,
+    this.onRename,
+    this.onClearAlias,
   });
 
   void _onStartScrcpy(WidgetRef ref) {
@@ -160,22 +165,37 @@ class DeviceListTile extends ConsumerWidget {
                 ),
               ],
 
-              // 更多操作（Shizuku / 黑域）
-              if (device.connected) ...[
-                const SizedBox(width: 4),
-                PopupMenuButton<String>(
-                  tooltip: '更多',
-                  icon: const Icon(Icons.more_vert),
-                  padding: EdgeInsets.zero,
-                  itemBuilder: (context) => const [
-                    PopupMenuItem(
+              // 更多操作（重命名 / Shizuku / 黑域）
+              const SizedBox(width: 4),
+              PopupMenuButton<String>(
+                tooltip: '更多',
+                icon: const Icon(Icons.more_vert),
+                padding: EdgeInsets.zero,
+                itemBuilder: (context) => [
+                  const PopupMenuItem(
+                    value: 'rename',
+                    child: ListTile(
+                      leading: Icon(Icons.edit),
+                      title: Text('Rename Device'),
+                    ),
+                  ),
+                  if (hasCustomName(device))
+                    const PopupMenuItem(
+                      value: 'clear-alias',
+                      child: ListTile(
+                        leading: Icon(Icons.clear),
+                        title: Text('Clear Custom Name'),
+                      ),
+                    ),
+                  if (device.connected) ...[
+                    const PopupMenuItem(
                       value: 'shizuku',
                       child: ListTile(
                         leading: Icon(Icons.security),
                         title: Text('Start Shizuku'),
                       ),
                     ),
-                    PopupMenuItem(
+                    const PopupMenuItem(
                       value: 'brevent',
                       child: ListTile(
                         leading: Icon(Icons.block),
@@ -183,18 +203,24 @@ class DeviceListTile extends ConsumerWidget {
                       ),
                     ),
                   ],
-                  onSelected: (value) {
-                    switch (value) {
-                      case 'shizuku':
-                        onStartShizuku?.call();
-                        break;
-                      case 'brevent':
-                        onStartBrevent?.call();
-                        break;
-                    }
-                  },
-                ),
-              ]
+                ],
+                onSelected: (value) {
+                  switch (value) {
+                    case 'rename':
+                      onRename?.call();
+                      break;
+                    case 'clear-alias':
+                      onClearAlias?.call();
+                      break;
+                    case 'shizuku':
+                      onStartShizuku?.call();
+                      break;
+                    case 'brevent':
+                      onStartBrevent?.call();
+                      break;
+                  }
+                },
+              )
             ],
           ),
         ),
@@ -208,64 +234,41 @@ class TileTitle extends StatelessWidget {
 
   const TileTitle({super.key, required this.device});
 
-  /// 构建友好的设备型号名称
-  /// 优先显示 brand + marketName（如 "Xiaomi Redmi K40S"），
-  /// 智能避免 brand 与 marketName/model 重复，
-  /// 逐层回退：brand+model → marketName → model → product-model
-  String _buildDeviceName() {
-    final brand = device.brand;
-    final marketName = device.marketName;
-    final model = device.model;
-    final product = device.product;
-
-    // 1. brand + marketName（最佳组合）
-    if (brand != null &&
-        brand.isNotEmpty &&
-        marketName != null &&
-        marketName.isNotEmpty) {
-      // 避免重复（如 marketName 已包含 brand）
-      if (marketName.toLowerCase().startsWith(brand.toLowerCase())) {
-        return marketName;
-      }
-      return '$brand $marketName';
-    }
-
-    // 2. brand + model
-    if (brand != null && brand.isNotEmpty && model != null && model.isNotEmpty) {
-      if (model.toLowerCase().startsWith(brand.toLowerCase())) {
-        return model;
-      }
-      return '$brand $model';
-    }
-
-    // 3. 单独 marketName
-    if (marketName != null && marketName.isNotEmpty) {
-      return marketName;
-    }
-
-    // 4. 单独 model
-    if (model != null && model.isNotEmpty) {
-      return model;
-    }
-
-    // 5. 回退到 product-model 格式
-    if (product != null && product.isNotEmpty) {
-      return model != null && model.isNotEmpty ? '$product-$model' : product;
-    }
-
-    return '';
-  }
-
   @override
   Widget build(BuildContext context) {
-    var deviceName = _buildDeviceName();
+    final colorScheme = Theme.of(context).colorScheme;
+    final displayName = deviceDisplayName(device);
+    final realName = deviceRealName(device);
+    // 用了自定义名称时，把设备真实型号用灰色小字挂在后面，方便对照
+    final showRealName = hasCustomName(device) && realName.isNotEmpty;
+
     return Row(
       children: [
         SizedBox(
           width: 160,
           child: CopyableText(device.serialNumber),
         ),
-        CopyableText(deviceName)
+        Flexible(
+          child: DefaultTextStyle.merge(
+            style: const TextStyle(fontWeight: FontWeight.w500),
+            child: CopyableText(displayName),
+          ),
+        ),
+        if (showRealName) ...[
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              realName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                height: 1.1,
+                color: colorScheme.onSurfaceVariant.withValues(alpha: 0.72),
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }

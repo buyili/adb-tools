@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:adb_tools/models/device.dart';
 import 'package:adb_tools/providers/app_provider.dart';
 import 'package:adb_tools/providers/output_text_model.dart';
@@ -314,6 +316,106 @@ class ADBUtils {
     var argsText =
         '-s $serialNumber shell sh /data/data/me.piebridge.brevent/brevent.sh';
     runCmd(argsText.split(" "));
+  }
+
+  /*
+  设备自定义名称（保存在手机端 settings 里，跨电脑可恢复）
+  */
+
+  /// 手机端保存自定义名称使用的 settings key
+  static const String aliasSettingsKey = 'adb_tools_device_name';
+
+  /// 写入值的编码前缀。名称里可能出现空格、中文、引号，直接写进
+  /// `settings put` 会被 runInShell 的参数解析拆开，所以统一 base64 编码后写入。
+  static const String _aliasValuePrefix = 'b64:';
+
+  /// 读取手机端保存的自定义名称。
+  ///
+  /// 返回 null 表示「设备上没设置过」或「设备当前读不到」（离线/未授权），
+  /// 调用方应该保留本机镜像里的值。
+  static Future<String?> getDeviceAlias(String serialNumber) async {
+    final result = await runCmd(
+      [
+        '-s',
+        serialNumber,
+        'shell',
+        'settings',
+        'get',
+        'global',
+        aliasSettingsKey,
+      ],
+      printOutput: false,
+    );
+    cmdPlus.close();
+
+    return parseDeviceAliasOutput(result.output);
+  }
+
+  /// 解析 `settings get` 的输出，兼容历史裸值与 base64 编码值。
+  static String? parseDeviceAliasOutput(String output) {
+    final raw = output.trim();
+    if (raw.isEmpty) return null;
+    if (raw.toLowerCase() == 'null') return null;
+
+    if (raw.startsWith(_aliasValuePrefix)) {
+      try {
+        final encoded = raw.substring(_aliasValuePrefix.length);
+        return utf8.decode(base64Url.decode(base64Url.normalize(encoded)));
+      } catch (e) {
+        return null;
+      }
+    }
+
+    // 没有前缀时按原文处理，兼容手工写入的值
+    return raw;
+  }
+
+  /// 把自定义名称写入手机端。空字符串等同于清除。
+  static Future<bool> setDeviceAlias(String serialNumber, String alias) async {
+    final trimmed = alias.trim();
+    if (trimmed.isEmpty) {
+      return clearDeviceAlias(serialNumber);
+    }
+
+    final encoded =
+        '$_aliasValuePrefix${base64UrlEncode(utf8.encode(trimmed))}';
+    final result = await runCmd(
+      [
+        '-s',
+        serialNumber,
+        'shell',
+        'settings',
+        'put',
+        'global',
+        aliasSettingsKey,
+        encoded,
+      ],
+      printOutput: false,
+    );
+    cmdPlus.close();
+
+    final text = '${result.output}${result.error}'.toLowerCase();
+    return !text.contains('error') && !text.contains('exception');
+  }
+
+  /// 删除手机端保存的自定义名称
+  static Future<bool> clearDeviceAlias(String serialNumber) async {
+    final result = await runCmd(
+      [
+        '-s',
+        serialNumber,
+        'shell',
+        'settings',
+        'delete',
+        'global',
+        aliasSettingsKey,
+      ],
+      printOutput: false,
+    );
+    cmdPlus.close();
+
+    final text = '${result.output}${result.error}'.toLowerCase();
+    return !text.contains('error') && !text.contains('exception');
   }
 }
 

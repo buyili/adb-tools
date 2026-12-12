@@ -42,7 +42,10 @@ class _MainPageState extends ConsumerState<MainPage> {
 
   Future<void> _init() async {
     var dbDevices = await Db.getSavedAdbDevice();
-    ref.read(deviceListNotifierProvider).setHistoryDevices(dbDevices);
+    var notifier = ref.read(deviceListNotifierProvider);
+    notifier.setHistoryDevices(dbDevices);
+    // 历史设备在离线状态下也要显示自定义名称
+    notifier.applyAliases(await Db.getDeviceAliases());
   }
 
   @override

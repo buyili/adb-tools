@@ -41,6 +41,18 @@ class DeviceListNotifier extends ChangeNotifier {
     allDevices = merge(connectedDevices, historyDevices);
     notifyListeners();
   }
+
+  /// 把本机镜像里的自定义名称套到已连接 / 历史设备上，并重新合并列表。
+  ///
+  /// 以 [aliases] 为准：镜像里没有该设备就清空自定义名称，回退显示设备真实名称。
+  void applyAliases(Map<String, String> aliases) {
+    for (final device in [...connectedDevices, ...historyDevices]) {
+      final alias = aliases[device.serialNumber]?.trim();
+      device.customName = (alias == null || alias.isEmpty) ? null : alias;
+    }
+    allDevices = merge(connectedDevices, historyDevices);
+    notifyListeners();
+  }
 }
 
 List<DeviceInfo> merge(
@@ -90,6 +102,9 @@ void refreshDeviceList(WidgetRef ref, {bool printOutput = true}) async {
   // 对已连接的设备获取友好的品牌和型号名称
   await _enrichDeviceNames(tempConnectedDevices);
 
+  // 套用自定义名称（手机端为准，本机镜像兜底）
+  await _applyDeviceAliases(tempConnectedDevices);
+
   deviceListNotifier.setConnectedDevices(tempConnectedDevices);
 
   var selectedDevice = ref.read(selectedDeviceProvider);
@@ -100,13 +115,68 @@ void refreshDeviceList(WidgetRef ref, {bool printOutput = true}) async {
         idx != -1 ? tempConnectedDevices[idx] : null;
   }
 
+  // 历史设备（含离线设备）也走本机镜像
+  deviceListNotifier.applyAliases(await Db.getDeviceAliases());
+
   _updateDbDevices(ref, tempConnectedDevices);
+}
+
+/// 本次运行已向手机端确认过自定义名称的 serial，避免 10 秒轮询反复起子进程。
+final Set<String> _aliasProbedSerials = {};
+
+/// 为设备套用自定义名称。
+///
+/// 顺序：本机镜像 → 待同步名称补写 → 在线设备的手机端值（设备端为权威源）。
+/// 设备离线或读取失败时保留镜像值，不清空。
+Future<void> _applyDeviceAliases(List<DeviceInfo> devices) async {
+  if (devices.isEmpty) return;
+
+  final aliases = await Db.getDeviceAliases();
+
+  // 1. 先套本机镜像，离线设备也能显示
+  for (final device in devices) {
+    final cached = aliases[device.serialNumber]?.trim();
+    device.customName = (cached == null || cached.isEmpty) ? null : cached;
+  }
+
+  final pending = await Db.getPendingAliasSync();
+
+  // 2. 在线设备：补写待同步名称，再探测一次手机端保存的名称
+  for (final device in devices.where((device) => device.connected)) {
+    final serial = device.serialNumber;
+
+    if (pending.containsKey(serial)) {
+      final pendingName = pending[serial] ?? '';
+      final pushed = await ADBUtils.setDeviceAlias(serial, pendingName);
+      if (pushed) {
+        await Db.removePendingAliasSync(serial);
+        pending.remove(serial);
+        final name = pendingName.trim();
+        device.customName = name.isEmpty ? null : name;
+        _aliasProbedSerials.add(serial);
+        continue;
+      }
+      // 补写失败：保留本机镜像，下次刷新再试
+      continue;
+    }
+
+    if (_aliasProbedSerials.contains(serial)) continue;
+
+    final deviceAlias = await ADBUtils.getDeviceAlias(serial);
+    _aliasProbedSerials.add(serial);
+
+    final name = deviceAlias?.trim();
+    if (name != null && name.isNotEmpty) {
+      device.customName = name;
+      await Db.setDeviceAlias(serial, name, synced: true);
+      aliases[serial] = name;
+    }
+  }
 }
 
 /// 为已连接的设备获取友好的品牌、marketname 和 model
 Future<void> _enrichDeviceNames(List<DeviceInfo> devices) async {
-  final connectedDevices =
-      devices.where((d) => d.connected).toList();
+  final connectedDevices = devices.where((d) => d.connected).toList();
   if (connectedDevices.isEmpty) return;
 
   final results = await Future.wait(
@@ -176,5 +246,8 @@ void _updateDbDevices(
   }
   if (!needUpdate) return;
   Db.saveAdbDevice(dbDevices);
-  ref.read(deviceListNotifierProvider).setHistoryDevices(dbDevices);
+  final notifier = ref.read(deviceListNotifierProvider);
+  notifier.setHistoryDevices(dbDevices);
+  // 重新从数据库读出的设备会丢掉内存里的名称，这里再套一次镜像
+  notifier.applyAliases(await Db.getDeviceAliases());
 }

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -43,6 +45,79 @@ class Db {
     final jsons = prefs.getStringList(PKEY_SAVED_DEVICES) ?? [];
 
     return jsons.map((e) => Device.fromJson(e)).toList();
+  }
+
+  /*
+  Device alias DB
+  */
+
+  /// 读取本机的自定义名称镜像：serialNumber -> customName
+  static Future<Map<String, String>> getDeviceAliases() async {
+    final prefs = await SharedPreferences.getInstance();
+    return _decodeStringMap(prefs.getString(PKEY_DEVICE_ALIAS));
+  }
+
+  /// 读取尚未同步到手机端的自定义名称：serialNumber -> customName（空串表示待删除）
+  static Future<Map<String, String>> getPendingAliasSync() async {
+    final prefs = await SharedPreferences.getInstance();
+    return _decodeStringMap(prefs.getString(PKEY_DEVICE_ALIAS_PENDING));
+  }
+
+  /// 保存自定义名称到本机镜像。
+  ///
+  /// [alias] 为空表示清除该设备的自定义名称。
+  /// [synced] 为 false 时会把该设备记为待同步，等设备在线时补写。
+  static Future<void> setDeviceAlias(
+    String serialNumber,
+    String alias, {
+    bool synced = true,
+  }) async {
+    // 标题行等特殊条目不参与
+    if (serialNumber.isEmpty) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    final trimmed = alias.trim();
+
+    final aliases = _decodeStringMap(prefs.getString(PKEY_DEVICE_ALIAS));
+    if (trimmed.isEmpty) {
+      aliases.remove(serialNumber);
+    } else {
+      aliases[serialNumber] = trimmed;
+    }
+    await prefs.setString(PKEY_DEVICE_ALIAS, json.encode(aliases));
+
+    final pending =
+        _decodeStringMap(prefs.getString(PKEY_DEVICE_ALIAS_PENDING));
+    if (synced) {
+      pending.remove(serialNumber);
+    } else {
+      pending[serialNumber] = trimmed;
+    }
+    await prefs.setString(PKEY_DEVICE_ALIAS_PENDING, json.encode(pending));
+  }
+
+  /// 标记某个设备的自定义名称已同步到手机端
+  static Future<void> removePendingAliasSync(String serialNumber) async {
+    final prefs = await SharedPreferences.getInstance();
+    final pending =
+        _decodeStringMap(prefs.getString(PKEY_DEVICE_ALIAS_PENDING));
+    if (pending.remove(serialNumber) == null) return;
+    await prefs.setString(PKEY_DEVICE_ALIAS_PENDING, json.encode(pending));
+  }
+
+  static Map<String, String> _decodeStringMap(String? raw) {
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final decoded = json.decode(raw);
+      if (decoded is Map) {
+        return decoded.map(
+          (key, value) => MapEntry(key.toString(), value?.toString() ?? ''),
+        );
+      }
+    } catch (e) {
+      debugPrint('Db: 解析自定义名称失败 -> $e');
+    }
+    return {};
   }
 
   /*
