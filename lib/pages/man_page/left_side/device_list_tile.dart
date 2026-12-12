@@ -105,9 +105,10 @@ class DeviceListTile extends ConsumerWidget {
               Expanded(child: TileTitle(device: device)),
 
               if (!device.wifi) ...[
-                OutlinedButton(
+                IconButton.outlined(
                   onPressed: onOpenTcpipPort,
-                  child: const Text('Open TCP/IP'),
+                  tooltip: 'Open TCP/IP',
+                  icon: const Icon(Icons.lan, size: 20),
                 ),
 
                 const SizedBox(width: 8),
@@ -115,6 +116,7 @@ class DeviceListTile extends ConsumerWidget {
                 // button to connect
                 IconButton.outlined(
                   onPressed: onGetIpAndConnect,
+                  tooltip: 'Connect over Wi-Fi',
                   icon: const Icon(Icons.wifi),
                   color: colorScheme.primary,
                 ),
@@ -128,6 +130,7 @@ class DeviceListTile extends ConsumerWidget {
                   onPressed: () {
                     _onStartScrcpy(ref);
                   },
+                  tooltip: 'Start scrcpy',
                   icon: const Icon(Icons.display_settings),
                 ),
 
@@ -139,6 +142,7 @@ class DeviceListTile extends ConsumerWidget {
                   // button to connect
                   IconButton.filled(
                     onPressed: onConnect,
+                    tooltip: 'Connect',
                     icon: const Icon(Icons.link),
                   ),
 
@@ -149,6 +153,7 @@ class DeviceListTile extends ConsumerWidget {
                   // button to disconnect
                   IconButton.outlined(
                     onPressed: onDisconnect,
+                    tooltip: 'Disconnect',
                     icon: const Icon(
                       Icons.link_off,
                       color: Colors.red,
@@ -163,6 +168,7 @@ class DeviceListTile extends ConsumerWidget {
                 // button to delete history
                 IconButton.outlined(
                   onPressed: onDelete,
+                  tooltip: 'Delete history record',
                   icon: const Icon(
                     Icons.delete,
                     color: Colors.red,
