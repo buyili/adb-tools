@@ -151,7 +151,8 @@ class _DeviceListState extends ConsumerState<DeviceList> {
 
   @override
   Widget build(BuildContext context) {
-    List<DeviceInfo> devices = ref.watch(deviceListNotifierProvider).allDevices;
+    final notifier = ref.watch(deviceListNotifierProvider);
+    List<DeviceInfo> devices = notifier.allDevices;
     DeviceInfo? selectedDevice = ref.watch(selectedDeviceProvider);
 
     return ListView.builder(
@@ -163,6 +164,13 @@ class _DeviceListState extends ConsumerState<DeviceList> {
         if (deviceItem.isTitle) {
           return DivideTitle(
             title: deviceItem.name!,
+            // mDNS 分区常驻，右侧挂扫描状态 + 手动扫描按钮
+            trailing: deviceItem.state == mdnsDeviceState
+                ? _MdnsStatusBadge(
+                    status: notifier.mdnsStatus,
+                    onRefresh: () => scanMdnsNow(ref),
+                  )
+                : null,
           );
         }
 
@@ -204,6 +212,123 @@ class _DeviceListState extends ConsumerState<DeviceList> {
           },
         );
       },
+    );
+  }
+}
+
+/// mDNS 分区标题右侧的状态徽标：小圆点/转圈 + 12px 文案 + 手动扫描按钮。
+///
+/// 「No devices」和「Error」是两种不同的失败：前者是扫通了没有设备，
+/// 后者是这台 adb 根本跑不了 mdns，原因放在 tooltip 里。
+class _MdnsStatusBadge extends StatelessWidget {
+  final MdnsScanStatus status;
+  final VoidCallback onRefresh;
+
+  const _MdnsStatusBadge({required this.status, required this.onRefresh});
+
+  String get _label {
+    switch (status.state) {
+      case MdnsScanState.idle:
+        return 'Not scanned';
+      case MdnsScanState.scanning:
+        return 'Scanning…';
+      case MdnsScanState.ok:
+        // 条数已经写在左边标题里，这里只显示「上次扫完多久之前」，
+        // 避免出现标题 0 条、徽标却说 N found 的对不上
+        final age = status.age;
+        return age == null ? 'Up to date' : 'Updated ${_agoShort(age)}';
+      case MdnsScanState.empty:
+        return 'No devices';
+      case MdnsScanState.failed:
+        return 'Error';
+    }
+  }
+
+  static String _agoShort(Duration age) {
+    if (age.inSeconds < 60) return '${age.inSeconds}s ago';
+    if (age.inMinutes < 60) return '${age.inMinutes}m ago';
+    return '${age.inHours}h ago';
+  }
+
+  String get _tooltip {
+    switch (status.state) {
+      case MdnsScanState.idle:
+        return 'mDNS 还没有扫描过';
+      case MdnsScanState.scanning:
+        return '正在扫描局域网内的无线调试设备…';
+      case MdnsScanState.ok:
+      case MdnsScanState.empty:
+        final age = status.age;
+        final duration = status.duration;
+        return [
+          '扫描成功，发现 ${status.found} 条广播（已连接的设备不会列在这里）',
+          if (age != null) '上次扫描：${_agoText(age)}',
+          if (duration != null) '耗时 ${duration.inMilliseconds} ms',
+        ].join('\n');
+      case MdnsScanState.failed:
+        return 'mDNS 扫描失败\n${status.error ?? '未知错误'}';
+    }
+  }
+
+  static String _agoText(Duration age) {
+    if (age.inSeconds < 60) return '${age.inSeconds} 秒前';
+    if (age.inMinutes < 60) return '${age.inMinutes} 分钟前';
+    return '${age.inHours} 小时前';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final failed = status.state == MdnsScanState.failed;
+    final scanning = status.state == MdnsScanState.scanning;
+
+    final color = failed
+        ? colorScheme.error.withValues(alpha: 0.8)
+        : colorScheme.onSurfaceVariant.withValues(alpha: 0.72);
+
+    return Tooltip(
+      message: _tooltip,
+      waitDuration: const Duration(milliseconds: 400),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (scanning)
+            SizedBox(
+              width: 11,
+              height: 11,
+              child: CircularProgressIndicator(strokeWidth: 1.6, color: color),
+            )
+          else
+            Icon(
+              failed ? Icons.error_outline : Icons.wifi_find,
+              size: 12,
+              color: color,
+            ),
+          const SizedBox(width: 4),
+          Text(
+            _label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.1,
+              fontWeight: FontWeight.w500,
+              color: color,
+            ),
+          ),
+          IconButton(
+            // 10 秒轮询的空档里可以手动扫一次
+            onPressed: scanning ? null : onRefresh,
+            icon: const Icon(Icons.refresh),
+            iconSize: 14,
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+            color: color,
+            tooltip: '立即扫描 mDNS',
+          ),
+        ],
+      ),
     );
   }
 }

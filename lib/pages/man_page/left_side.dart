@@ -69,7 +69,7 @@ class _LeftSideState extends ConsumerState<LeftSide> {
   Future<String?> _connectPairedDevice(String? deviceSerial) async {
     if (deviceSerial == null || deviceSerial.isEmpty) return null;
 
-    final services = await ADBUtils.mdnsServices();
+    final services = (await ADBUtils.mdnsServices()).services;
     for (final service in services) {
       if (service.deviceSerial != deviceSerial) continue;
       final connected = await ADBUtils.connect(service.address);

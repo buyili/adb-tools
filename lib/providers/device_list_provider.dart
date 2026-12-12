@@ -1,15 +1,73 @@
 import 'package:adb_tools/db/db.dart';
+import 'package:adb_tools/models/mdns_service.dart';
 import 'package:adb_tools/utils/adb_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/device.dart';
 
+/// mDNS 扫描的进行状态，界面据此显示「扫描中 / 扫到几台 / 没有设备 / 不支持」
+enum MdnsScanState {
+  /// 还没扫过（应用刚启动）
+  idle,
+
+  /// 正在执行 `adb mdns services`
+  scanning,
+
+  /// 扫描成功，且发现至少一台设备
+  ok,
+
+  /// 扫描成功，但一台都没发现
+  empty,
+
+  /// 命令本身失败（不支持 mDNS、超时等）
+  failed,
+}
+
+/// 一次 mDNS 扫描的状态快照
+class MdnsScanStatus {
+  final MdnsScanState state;
+
+  /// 原始发现的服务数（已去重，未过滤掉已连接设备）
+  final int found;
+
+  /// 失败原因，仅 [MdnsScanState.failed] 时有值
+  final String? error;
+
+  /// 本次扫描开始 / 结束时间
+  final DateTime? startedAt;
+  final DateTime? finishedAt;
+
+  const MdnsScanStatus({
+    this.state = MdnsScanState.idle,
+    this.found = 0,
+    this.error,
+    this.startedAt,
+    this.finishedAt,
+  });
+
+  Duration? get duration => (startedAt == null || finishedAt == null)
+      ? null
+      : finishedAt!.difference(startedAt!);
+
+  /// 距上次扫描结束过了多久，界面用它显示「5s ago」
+  Duration? get age =>
+      finishedAt == null ? null : DateTime.now().difference(finishedAt!);
+}
+
 class DeviceListNotifier extends ChangeNotifier {
   List<DeviceInfo> historyDevices = [];
   List<DeviceInfo> connectedDevices = [];
   List<DeviceInfo> mdnsDevices = [];
   List<DeviceInfo> allDevices = [];
+
+  /// mDNS 扫描状态，默认还没扫过
+  MdnsScanStatus mdnsStatus = const MdnsScanStatus();
+
+  void setMdnsScanStatus(MdnsScanStatus status) {
+    mdnsStatus = status;
+    notifyListeners();
+  }
 
   void setHistoryDevices(List<Device> devices) {
     if (devices.isEmpty) {
@@ -113,6 +171,8 @@ List<DeviceInfo> merge(
     ..name = 'Connected devices: ${tempC.length}';
   var mdnsTitle = DeviceInfo()
     ..isTitle = true
+    // 标记这个标题属于 mDNS 分区，界面据此挂上扫描状态徽标
+    ..state = mdnsDeviceState
     ..name = 'Discovered via mDNS: ${tempM.length}';
   var previouslyTitle = DeviceInfo()
     ..isTitle = true
@@ -121,13 +181,15 @@ List<DeviceInfo> merge(
   if (historyDeviceInfos.isEmpty &&
       connectedDeviceInfos.isEmpty &&
       mdnsDeviceInfos.isEmpty) {
-    return [connectedTitle, previouslyTitle];
+    return [connectedTitle, mdnsTitle, previouslyTitle];
   }
 
   return [
     connectedTitle,
     ...tempC,
-    if (tempM.isNotEmpty) ...[mdnsTitle, ...tempM],
+    // 分区标题常驻：扫不到设备时也要能看到「扫过了、没发现 / 不支持 mDNS」
+    mdnsTitle,
+    ...tempM,
     previouslyTitle,
     ...tempH,
   ];
@@ -156,7 +218,7 @@ Future<void> refreshDeviceList(WidgetRef ref, {bool printOutput = true}) async {
   deviceListNotifier.setConnectedDevices(tempConnectedDevices);
 
   // mDNS 发现局域网里开着无线调试的设备（只列还没连上的）
-  deviceListNotifier.setMdnsDevices(await _discoverMdnsDevices());
+  await _scanMdns(deviceListNotifier);
 
   var selectedDevice = ref.read(selectedDeviceProvider);
   if (selectedDevice != null) {
@@ -179,17 +241,61 @@ const String mdnsDeviceState = 'mdns';
 ///
 /// 地址当 serialNumber（connect 需要它），服务名里的手机序列号当 hardwareId，
 /// 这样连上之后能直接和已有记录按身份合并。
-Future<List<DeviceInfo>> _discoverMdnsDevices() async {
-  final services = await ADBUtils.mdnsServices();
+DeviceInfo _mdnsServiceToDevice(MdnsService service) {
+  return DeviceInfo()
+    ..serialNumber = service.address
+    ..hardwareId = service.deviceSerial
+    ..state = mdnsDeviceState
+    ..wifi = true
+    ..model = service.deviceSerial ?? (service.needsPairing ? '无线调试' : 'TCP');
+}
 
-  return services.map((service) {
-    return DeviceInfo()
-      ..serialNumber = service.address
-      ..hardwareId = service.deviceSerial
-      ..state = mdnsDeviceState
-      ..wifi = true
-      ..model = service.deviceSerial ?? (service.needsPairing ? '无线调试' : 'TCP');
-  }).toList();
+/// 上一轮扫描是否还在跑。10 秒轮询和手动扫描可能撞在一起，
+/// 靠它跳过重复调用，避免同时起多个 adb 子进程。
+bool _mdnsScanInFlight = false;
+
+/// 扫一次 mDNS，并把过程状态写进 [notifier]。
+///
+/// 失败时保留上一次的结果列表：偶发的扫描失败不该把已经列出来的设备清空。
+Future<void> _scanMdns(DeviceListNotifier notifier) async {
+  if (_mdnsScanInFlight) return;
+  _mdnsScanInFlight = true;
+
+  final startedAt = DateTime.now();
+  notifier.setMdnsScanStatus(
+    MdnsScanStatus(state: MdnsScanState.scanning, startedAt: startedAt),
+  );
+
+  try {
+    final result = await ADBUtils.mdnsServices();
+    final devices = result.services.map(_mdnsServiceToDevice).toList();
+    final finishedAt = DateTime.now();
+
+    if (!result.ok) {
+      notifier.setMdnsScanStatus(MdnsScanStatus(
+        state: MdnsScanState.failed,
+        error: result.error,
+        startedAt: startedAt,
+        finishedAt: finishedAt,
+      ));
+      return;
+    }
+
+    notifier.setMdnsDevices(devices);
+    notifier.setMdnsScanStatus(MdnsScanStatus(
+      state: devices.isEmpty ? MdnsScanState.empty : MdnsScanState.ok,
+      found: result.services.length,
+      startedAt: startedAt,
+      finishedAt: finishedAt,
+    ));
+  } finally {
+    _mdnsScanInFlight = false;
+  }
+}
+
+/// 手动触发一次 mDNS 扫描（标题右侧的刷新按钮用），不影响其它列表数据
+Future<void> scanMdnsNow(WidgetRef ref) async {
+  await _scanMdns(ref.read(deviceListNotifierProvider));
 }
 
 /// 本次运行已向手机端确认过自定义名称的 serial，避免 10 秒轮询反复起子进程。

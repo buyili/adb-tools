@@ -34,6 +34,19 @@ class PairOutcome {
   });
 }
 
+/// `adb mdns services` 的一次扫描结果。
+///
+/// [error] 非 null 表示命令本身没跑通（不支持 mDNS、超时、adb server 异常），
+/// 和「跑通了但一台设备都没扫到」是两回事。
+class MdnsScanResult {
+  final List<MdnsService> services;
+  final String? error;
+
+  const MdnsScanResult({required this.services, this.error});
+
+  bool get ok => error == null;
+}
+
 class ADBUtils {
   static final cmdPlus = CmdPlusWrap();
   static const cmd = 'adb';
@@ -112,32 +125,72 @@ class ADBUtils {
   /// 通过 mDNS 发现局域网里开了无线调试的设备。
   ///
   /// 不写进输出面板：这个命令会跟着 10 秒轮询跑，没必要刷屏。
-  /// 老版本 adb 需要安装 Bonjour 才有 mDNS，失败时返回空列表即可。
-  static Future<List<MdnsService>> mdnsServices() async {
-    final result = await runCmd(['mdns', 'services'], printOutput: false);
+  /// 返回值里带上 [error]，界面才能区分「扫到了 0 台」和「这台 adb 不支持 mDNS」。
+  ///
+  /// 判定失败不看 exitCode：CmdPlusWrap 透出的 exitCode 来源不可靠，
+  /// 改用输出里的表头（`List of discovered mdns services`）配合 stderr 判断。
+  static Future<MdnsScanResult> mdnsServices() async {
+    CmdPlusResult result;
+    try {
+      result = await runCmd(['mdns', 'services'], printOutput: false)
+          .timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      cmdPlus.close();
+      return const MdnsScanResult(services: [], error: '扫描超时');
+    } catch (e) {
+      cmdPlus.close();
+      return MdnsScanResult(services: const [], error: '扫描失败：$e');
+    }
+
+    final output = result.output;
+    final errorText = result.error.trim();
+    final hasHeader = output.contains('List of discovered mdns services');
 
     final services = <MdnsService>[];
     final seen = <String>{};
-    if (result.error.isEmpty) {
-      for (final raw in result.output.split('\n')) {
-        final line = raw.trim();
-        if (line.isEmpty || line.startsWith('List of')) continue;
-        final parts = line.split(RegExp(r'\s+'));
-        if (parts.length < 3) continue;
-        final service = MdnsService(
-          name: parts[0],
-          type: parts[1],
-          address: parts[2],
-          deviceSerial: MdnsService.parseSerial(parts[0]),
-        );
-        if (!service.address.contains(':')) continue;
-        if (seen.add(service.key)) services.add(service);
-      }
+    for (final raw in output.split('\n')) {
+      final line = raw.trim();
+      if (line.isEmpty || line.startsWith('List of')) continue;
+      final parts = line.split(RegExp(r'\s+'));
+      if (parts.length < 3) continue;
+      final service = MdnsService(
+        name: parts[0],
+        type: parts[1],
+        address: parts[2],
+        deviceSerial: MdnsService.parseSerial(parts[0]),
+      );
+      if (!service.address.contains(':')) continue;
+      if (seen.add(service.key)) services.add(service);
     }
 
     cmdPlus.close();
 
-    return services;
+    // 有解析结果、或明确输出了表头，都算命令跑通了
+    if (services.isNotEmpty || hasHeader) {
+      return MdnsScanResult(services: services);
+    }
+    if (errorText.isNotEmpty) {
+      return MdnsScanResult(services: const [], error: _mdnsFailureMessage(errorText));
+    }
+    return const MdnsScanResult(services: []);
+  }
+
+  /// 把 mDNS 扫描的报错翻成用户能看懂的短句
+  static String _mdnsFailureMessage(String text) {
+    final lower = text.toLowerCase();
+    if (lower.contains('unknown command') ||
+        lower.contains('unknown service') ||
+        lower.contains('not supported')) {
+      return '当前 adb 不支持 mDNS（版本过旧，需升级 platform-tools）';
+    }
+    if (lower.contains('bonjour')) {
+      return '缺少 Bonjour 服务，旧版 adb 需要安装 Bonjour 才能做 mDNS 发现';
+    }
+    final first = text
+        .split('\n')
+        .map((line) => line.trim())
+        .firstWhere((line) => line.isNotEmpty, orElse: () => '');
+    return first.isEmpty ? '扫描失败' : first;
   }
 
   // connect to a device
