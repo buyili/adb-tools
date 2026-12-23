@@ -42,8 +42,14 @@ class ShellMenuUtils {
   /// 菜单下的 command 子键（存储实际执行命令）。
   static String get _commandKey => '$regBase\\command';
 
-  /// 图标路径（可选，设为 exe 自身以显示应用图标）。
-  static String get _iconKey => '$regBase\\Icon';
+  /// 旧版本错误写入的 Icon **子键**路径。
+  ///
+  /// Explorer 只读菜单项主键下名为 `Icon` 的 REG_SZ 值，不读同名子键的默认值，
+  /// 所以旧写法在 Win11 上不显示图标。安装时顺手删掉这个遗留子键。
+  static String get _legacyIconKey => '$regBase\\Icon';
+
+  /// 图标值的名称（菜单项主键下的**命名值**，不是子键）。
+  static const String _iconValueName = 'Icon';
 
   /// 当前构建模式的友好名称，用于 UI 展示。
   static String get buildModeLabel => kDebugMode ? 'Debug' : 'Release';
@@ -55,8 +61,10 @@ class ShellMenuUtils {
   /// `%1` 是 Windows Shell 自动替换为右键点击的文件路径。
   static String get _commandValue => '$_quotedExePath "%1"';
 
-  /// 生成带引号的 exe 路径（用于 Icon）。
-  static String get _iconValue => _quotedExePath;
+  /// 图标值格式：`"<exe>",0`。
+  ///
+  /// 引号只包路径，逗号与图标序号在引号外；`0` 表示取 exe 内第 1 个图标资源。
+  static String get _iconValue => '"${Platform.resolvedExecutable}",0';
 
   /// 检查**当前构建模式**对应的右键菜单是否已注册。
   static Future<bool> isInstalled() async {
@@ -115,10 +123,14 @@ class ShellMenuUtils {
     ]);
     if (labelResult.exitCode != 0) return false;
 
+    // 清掉旧版本错误写入的 Icon 子键（不存在时失败，忽略）。
+    await Process.run('reg', ['delete', _legacyIconKey, '/f']);
+
     final iconResult = await Process.run('reg', [
       'add',
-      _iconKey,
-      '/ve',
+      regBase,
+      '/v',
+      _iconValueName,
       '/t',
       'REG_SZ',
       '/d',
