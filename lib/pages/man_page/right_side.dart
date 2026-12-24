@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:adb_tools/ashell_autocomplete.dart';
 import 'package:adb_tools/pages/man_page/right_side/clickable_text.dart';
@@ -17,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../db/db.dart';
 import '../../utils/adb_utils.dart';
+import '../../utils/scrspy_utils.dart';
 
 /// right side widget
 class RightSideWidget extends ConsumerStatefulWidget {
@@ -111,19 +113,8 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
 
   /// 构建命令预览字符串，与 _toggleExecute 执行逻辑一致
   String _buildPreviewCommand(DeviceInfo? selectedDevice) {
-    final text = _textController.text.trim();
-    // if (text.isEmpty) return '';
-
-    var command = text.replaceAll(RegExp('^adb'), '').replaceAll('\n', '');
-    var args = command.split(' ').where((arg) => arg.isNotEmpty).toList();
-
-    var previewArgs = <String>[];
-    if (selectedDevice != null) {
-      previewArgs.addAll(['-s', selectedDevice.serialNumber]);
-    }
-    previewArgs.addAll(args);
-
-    return 'adb ${previewArgs.join(' ')}';
+    final plan = _planCommand(_textController.text, selectedDevice);
+    return plan?.display ?? '';
   }
 
   // ---------------------------------------------------------------------------
@@ -384,34 +375,171 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
     refreshDeviceList(ref, printOutput: true);
   }
 
-  /// 将用户输入的命令字符串转换为 ADB 命令参数列表。
-  List<String> commandInputToArgs(String text) {
-    if (text.contains('shell')) {
-      return [
-        ...text.split("shell ")[0].split(" ").where((arg) => arg.isNotEmpty), 
-        'shell',
-        text.split("shell ")[1].trim(),
-        ];
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  /// 把命令框里的内容解析成一份「可预览 + 可执行」的计划。
+  ///
+  /// 支持的关键字（大小写不敏感）：`scrcpy …`、`install <apk>`、`push <文件>`、
+  /// `shizuku`、`brevent`、`tcpip`、`shell …`，其余一律按 `adb -s <serial> shell …`
+  /// 兜底（和以前一样）。命令里自己带了 `-s <serial>`（典型是日志里重跑）时
+  /// 用命令里的设备，不再叠加当前选中设备——否则会变成 `-s X -s X`。
+  _CommandPlan? _planCommand(String raw, DeviceInfo? selectedDevice) {
+    var body = raw.replaceAll('\n', ' ').trim();
+    if (body.isEmpty) return null;
+
+    // 允许用户把开头的 `adb` 一起打进去
+    body = body.replaceFirst(RegExp(r'^adb(\s+|$)'), '').trim();
+    if (body.isEmpty) return null;
+
+    String? serial = selectedDevice?.serialNumber;
+    final fixedSerial = RegExp(r'^-s\s+(\S+)(\s+|$)').firstMatch(body);
+    if (fixedSerial != null) {
+      serial = fixedSerial.group(1);
+      body = body.substring(fixedSerial.end).trim();
+      if (body.isEmpty) return null;
     }
-    return text.split(" ").where((arg) => arg.isNotEmpty).toList();
+
+    final keyword = RegExp(r'^(\S+)').firstMatch(body)!.group(1)!;
+    final rest = body.substring(keyword.length).trim();
+    final lower = keyword.toLowerCase();
+
+    _CommandPlan adbPlan(List<String> args,
+        {Duration timeout = ADBUtils.defaultTimeout}) {
+      final full = <String>[
+        if (serial != null) ...['-s', serial],
+        ...args,
+      ];
+      return _CommandPlan(
+        display: 'adb ${full.join(' ')}',
+        needsDevice: false,
+        execute: () => ADBUtils.runCmd(full, timeout: timeout),
+      );
+    }
+
+    switch (lower) {
+      case 'scrcpy':
+        final command = <String>[
+          'scrcpy',
+          if (serial != null) ...['-s', serial],
+          if (rest.isNotEmpty) rest,
+        ].join(' ');
+        return _CommandPlan(
+          display: command,
+          needsDevice: true,
+          execute: () => ScrcpyUtils.run(command),
+        );
+
+      case 'install':
+        final path =
+            _stripQuotes(rest.replaceFirst(RegExp(r'^-r\s+'), '')).trim();
+        if (path.isEmpty || serial == null) {
+          return _CommandPlan(
+            display: serial == null
+                ? 'adb -s <serial> install -r <apk 路径>'
+                : 'adb -s $serial install -r <apk 路径>',
+            needsDevice: serial == null,
+            execute: () async => _toast('用法：install <apk 的完整路径>'),
+          );
+        }
+        return _CommandPlan(
+          display: 'adb -s $serial install -r "$path"',
+          needsDevice: false,
+          execute: () async {
+            if (!File(path).existsSync()) {
+              _toast('文件不存在：$path');
+              return;
+            }
+            await ADBUtils.installPath(serial!, path);
+          },
+        );
+
+      case 'push':
+        final tokens = rest
+            .split(RegExp(r'\s+'))
+            .where((token) => token.isNotEmpty && token != '--sync')
+            .map(_stripQuotes)
+            .toList();
+        final local = tokens.isEmpty ? '' : tokens.first;
+        if (local.isEmpty || serial == null) {
+          return _CommandPlan(
+            display: serial == null
+                ? 'adb -s <serial> push --sync <本地文件> /sdcard/ADBTools/'
+                : 'adb -s $serial push --sync <本地文件> /sdcard/ADBTools/',
+            needsDevice: serial == null,
+            execute: () async => _toast('用法：push <本地文件路径>'),
+          );
+        }
+        final remote = tokens.length > 1 ? tokens[1] : '';
+        final remoteName = remote.isNotEmpty ? _basename(remote) : _basename(local);
+        final targetDir = remote.contains('/')
+            ? '${remote.substring(0, remote.lastIndexOf('/'))}/'
+            : '/sdcard/ADBTools/';
+        return _CommandPlan(
+          display: 'adb -s $serial push --sync "$local" $targetDir$remoteName',
+          needsDevice: false,
+          execute: () async {
+            if (!File(local).existsSync()) {
+              _toast('文件不存在：$local');
+              return;
+            }
+            await ADBUtils.pushPath(
+              serial!,
+              local,
+              targetDir: targetDir,
+              remoteName: remoteName,
+            );
+          },
+        );
+
+      case 'shizuku':
+        return _CommandPlan(
+          display: '启动 Shizuku（${serial ?? '未选设备'}）',
+          needsDevice: true,
+          execute: () async {
+            final started = await ADBUtils.startShizukuAuto(serial!);
+            if (!started) _toast('没读到 Shizuku，先确认手机上已安装并授权');
+          },
+        );
+
+      case 'brevent':
+        return _CommandPlan(
+          display: '启动黑域（${serial ?? '未选设备'}）',
+          needsDevice: true,
+          execute: () async => ADBUtils.startBrevent(serial!),
+        );
+
+      case 'tcpip':
+        return _CommandPlan(
+          display: 'adb -s ${serial ?? '<serial>'} tcpip 5555',
+          needsDevice: true,
+          execute: () => ADBUtils.openTcpipPort(serial!),
+        );
+
+      case 'shell':
+        // `shell` 后面的整段是给手机端 shell 的，整体作为一个参数传过去
+        return adbPlan(adbArgsFromText(body),
+            timeout: _consoleTimeout(body));
+
+      default:
+        return adbPlan(adbArgsFromText(body),
+            timeout: _consoleTimeout(body));
+    }
   }
 
   Future<void> _toggleExecute(String text) async {
-    String command = text;
-    if (command.isEmpty) {
+    final selectedDevice = ref.read(selectedDeviceProvider);
+    final plan = _planCommand(text, selectedDevice);
+    if (plan == null) return;
+    if (plan.needsDevice && selectedDevice == null) {
+      _toast('先选一台设备');
       return;
     }
-    command = command.trim();
-    command = command.replaceAll(RegExp('^adb'), '');
-    command = command.replaceAll('\n', '');
-    var args = commandInputToArgs(command);
-
-    var selectedDevice = ref.read(selectedDeviceProvider);
-    if (selectedDevice != null) {
-      args = ['-s', selectedDevice.serialNumber, ...args];
-    }
-
-    await ADBUtils.runCmd(args);
+    await plan.execute();
   }
 
   // execute example command
@@ -420,7 +548,7 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
     if (command.isEmpty) {
       return;
     }
-    var args = commandInputToArgs(command);
+    var args = adbArgsFromText(command);
 
     var selectedDevice = ref.read(selectedDeviceProvider);
     if (commandModel.needDevice && selectedDevice != null) {
@@ -475,11 +603,16 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
             controller: _textController,
           ),
         ),
-        // 命令预览
+        // 命令预览（常驻）：输入为空时显示占位命令，不再整块隐藏。
+        // 卡片常驻有两个好处：一是布局不随输入忽隐忽现，二是输入补全的浮层
+        // 一直有稳定的 CompositedTransformTarget 锚点。
         () {
           final selectedDevice = ref.watch(selectedDeviceProvider);
           final preview = _buildPreviewCommand(selectedDevice);
-          if (preview.isEmpty) return const SizedBox.shrink();
+          final hasCommand = preview.isNotEmpty;
+          final placeholder = selectedDevice == null
+              ? 'adb <command>'
+              : 'adb -s ${selectedDevice.serialNumber} <command>';
           final colorScheme = Theme.of(context).colorScheme;
           return CompositedTransformTarget(
             link: _previewLayerLink,
@@ -517,11 +650,13 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    preview,
+                    hasCommand ? preview : placeholder,
                     style: TextStyle(
                       fontFamily: 'monospace',
                       fontSize: 12,
-                      color: colorScheme.onSurfaceVariant,
+                      color: hasCommand
+                          ? colorScheme.onSurfaceVariant
+                          : colorScheme.onSurfaceVariant.withValues(alpha: 0.45),
                     ),
                   ),
                 ],
@@ -608,6 +743,69 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
       ],
     );
   }
+}
+
+/// 命令框里一条命令解析后的执行计划。
+///
+/// 预览区、Execute、日志「重跑」都走同一份计划，避免三处各拼一遍命令导致
+/// 预览和执行对不上（以前重跑还会重复叠 `-s`）。
+class _CommandPlan {
+  /// 预览区显示的命令；也写进日志
+  final String display;
+
+  /// 是否必须先选中设备
+  final bool needsDevice;
+
+  /// 真正执行
+  final Future<void> Function() execute;
+
+  const _CommandPlan({
+    required this.display,
+    required this.needsDevice,
+    required this.execute,
+  });
+}
+
+/// 把 `adb …` 后面的文本拆成 adb 参数列表。
+///
+/// `shell` 后面的整段要作为一个参数交给手机端：`shell dumpsys … | grep …`
+/// 里的管道是手机端 shell 的语法，拆成多个参数会被本机 cmd/PowerShell 抢去执行
+/// （以前会变成 `shell shell …`）。
+List<String> adbArgsFromText(String text) {
+  final body = text.trim();
+  final match = RegExp(r'(^|\s)shell(\s|$)').firstMatch(body);
+  if (match == null) {
+    return body.split(RegExp(r'\s+')).where((arg) => arg.isNotEmpty).toList();
+  }
+  final head = body.substring(0, match.start).trim();
+  final tail = body.substring(match.end).trim();
+  return <String>[
+    ...head.split(RegExp(r'\s+')).where((arg) => arg.isNotEmpty),
+    'shell',
+    if (tail.isNotEmpty) tail,
+  ];
+}
+
+/// 控制台命令的超时。
+///
+/// 默认 120s；`logcat` / `screenrecord` / `top` 这类本来就该一直跑的命令给
+/// 30 分钟——新加的超时到点会 kill 进程，把这类命令 120s 掐掉太突兀。
+Duration _consoleTimeout(String body) {
+  final lower = body.toLowerCase();
+  if (lower.contains('logcat') ||
+      lower.contains('screenrecord') ||
+      RegExp(r'(^|\s)top(\s|$)').hasMatch(lower)) {
+    return const Duration(minutes: 30);
+  }
+  return ADBUtils.defaultTimeout;
+}
+
+String _stripQuotes(String value) => value.replaceAll(RegExp(r'^"+|"+$'), '');
+
+String _basename(String path) {
+  final parts =
+      path.split(RegExp(r'[\\/]')).where((part) => part.isNotEmpty).toList();
+  return parts.isEmpty ? path : parts.last;
 }
 
 /// 补全候选项条目

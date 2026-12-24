@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:adb_tools/models/device.dart';
 import 'package:adb_tools/models/mdns_service.dart';
 import 'package:adb_tools/providers/app_provider.dart';
 import 'package:adb_tools/providers/output_text_model.dart';
-import 'package:adb_tools/utils/cmd_plus_wrap.dart';
 import 'package:cmd_plus/cmd_plus.dart';
 import 'package:cross_file/cross_file.dart';
 
@@ -48,13 +48,20 @@ class MdnsScanResult {
 }
 
 class ADBUtils {
-  static final cmdPlus = CmdPlusWrap();
   static const cmd = 'adb';
+
+  /// 默认超时。
+  ///
+  /// 之前每条命令都是无限期等待，一旦 adb server 卡住（比如手机拔线、
+  /// dumpsys 输出过大把管道塞满），「执行中」的那条日志会永远转圈，
+  /// 界面也拿不到结果。慢命令（install / push / dumpsys）在调用处单独放宽。
+  static const Duration defaultTimeout = Duration(seconds: 120);
 
   static Future<CmdPlusResult> runCmd(
     List<String> args, {
     ArgsSerializeCallback? argsSerialize,
     bool printOutput = true,
+    Duration timeout = defaultTimeout,
   }) async {
     // get OutputTextModel instance.
     OutputTextNotifier notifier = OutputTextModelFactory.getIns();
@@ -67,24 +74,112 @@ class ADBUtils {
       taskIndex = notifier.addTask('$cmd $argsText');
     }
 
-    final result = await cmdPlus.run(
-      cmd,
-      args,
-
-      /// Running in detached mode, so the process will not automatically print
-      /// the output.
-      mode: const CmdPlusMode.detached(),
-      throwOnError: false,
-      workingDirectory: workDir,
-    );
+    final result = await exec(args, timeout: timeout);
 
     if (printOutput) {
       notifier.updateTask(taskIndex,
           '${result.error.isNotEmpty ? result.error : result.output}\n');
-      notifier.updateTaskStatus(taskIndex, CmdTaskStatus.success);
+      final failed = result.exitCode != 0 ||
+          _looksFailed('${result.output}\n${result.error}');
+      notifier.updateTaskStatus(
+          taskIndex, failed ? CmdTaskStatus.failure : CmdTaskStatus.success);
     }
 
     return result;
+  }
+
+  /// 真正执行 adb 的地方。
+  ///
+  /// 用 [Process.start] 而不是 `Process.run`：只有握着进程句柄，超时才杀得掉。
+  /// stdout / stderr 用流式读取边读边等退出码，`adb shell dumpsys` 这类几十 MB
+  /// 的输出不会把管道塞满（Windows 匿名管道缓冲只有 64 KB，塞满后父子互等，
+  /// 表现为「命令必超时」）。
+  static Future<CmdPlusResult> exec(
+    List<String> args, {
+    Duration timeout = defaultTimeout,
+  }) async {
+    Process process;
+    try {
+      process = await Process.start(
+        cmd,
+        args,
+        workingDirectory: workDir,
+        runInShell: true,
+      );
+    } catch (e) {
+      return CmdPlusResult(exitCode: -1, output: '', error: '无法启动 adb：$e');
+    }
+
+    final output = StringBuffer();
+    final error = StringBuffer();
+    final drains = <Future<void>>[
+      process.stdout.transform(utf8.decoder).join().then(output.write),
+      process.stderr.transform(utf8.decoder).join().then(error.write),
+    ];
+
+    var timedOut = false;
+    var exitCode = -1;
+    try {
+      exitCode = await process.exitCode.timeout(timeout);
+    } on TimeoutException {
+      timedOut = true;
+      try {
+        process.kill();
+      } catch (_) {
+        // 进程可能已经自己退出了
+      }
+      try {
+        exitCode = await process.exitCode.timeout(const Duration(seconds: 5));
+      } on TimeoutException {
+        exitCode = -1;
+      }
+    }
+
+    // 进程退出后管道不一定立刻关（adb 派生的子进程可能还握着句柄），等不到就算了
+    try {
+      await Future.wait(drains).timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      // 已收到的输出照样返回
+    }
+
+    if (timedOut) {
+      final note = '命令超时（${timeout.inSeconds}s），已强制结束：adb ${args.join(' ')}';
+      final text = error.toString();
+      return CmdPlusResult(
+        exitCode: -1,
+        output: output.toString(),
+        error: text.isEmpty ? note : '$text\n$note',
+      );
+    }
+
+    return CmdPlusResult(
+      exitCode: exitCode,
+      output: output.toString(),
+      error: error.toString(),
+    );
+  }
+
+  /// 失败判定：退出码之外，ad-hoc 认 `error:` / `Failure [` 开头的行。
+  /// adb 很多错误是打到 stdout 的，退出码仍然是 0。
+  static bool _looksFailed(String text) {
+    for (final line in text.split('\n')) {
+      final trimmed = line.trim().toLowerCase();
+      if (trimmed.isEmpty) continue;
+      if (trimmed.startsWith('error:') ||
+          trimmed.startsWith('failure [') ||
+          trimmed.startsWith('adb: error')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// 把 `192.168.1.5:5555` 拆成 host + port；不是 ip:port 形式返回 null
+  static ({String host, String port})? splitHostPort(String serialNumber) {
+    final match =
+        RegExp(r'^([0-9a-zA-Z\.\-]+):(\d+)$').firstMatch(serialNumber.trim());
+    if (match == null) return null;
+    return (host: match.group(1)!, port: match.group(2)!);
   }
 
   static Future<List<DeviceInfo>> devices({
@@ -122,8 +217,6 @@ class ADBUtils {
       }
     }
 
-    cmdPlus.close();
-
     return devices;
   }
 
@@ -141,19 +234,18 @@ class ADBUtils {
   ///
   /// 不写进输出面板：这个命令会跟着 10 秒轮询跑，没必要刷屏。
   /// 返回值里带上 [error]，界面才能区分「扫到了 0 台」和「这台 adb 不支持 mDNS」。
-  ///
-  /// 判定失败不看 exitCode：CmdPlusWrap 透出的 exitCode 来源不可靠，
-  /// 改用输出里的表头（`List of discovered mdns services`）配合 stderr 判断。
-  static Future<MdnsScanResult> mdnsServices() async {
+  static Future<MdnsScanResult> mdnsServices({
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
     CmdPlusResult result;
     try {
-      result = await runCmd(['mdns', 'services'], printOutput: false)
-          .timeout(const Duration(seconds: 5));
+      // 内部自带超时会杀进程，外面的 timeout 只是兜底
+      result = await runCmd(['mdns', 'services'],
+              printOutput: false, timeout: timeout)
+          .timeout(timeout + const Duration(seconds: 5));
     } on TimeoutException {
-      cmdPlus.close();
       return const MdnsScanResult(services: [], error: '扫描超时');
     } catch (e) {
-      cmdPlus.close();
       return MdnsScanResult(services: const [], error: '扫描失败：$e');
     }
 
@@ -180,8 +272,6 @@ class ADBUtils {
       if (host.isEmpty || host == '0.0.0.0' || host == '127.0.0.1') continue;
       if (seen.add(service.key)) services.add(service);
     }
-
-    cmdPlus.close();
 
     // 有解析结果、或明确输出了表头，都算命令跑通了
     if (services.isNotEmpty || hasHeader) {
@@ -214,19 +304,22 @@ class ADBUtils {
   // connect to a device
   static Future<bool> connect(String host) async {
     var argsText = 'connect $host';
-    final result = await runCmd(argsText.split(" "));
+    final result = await runCmd(
+      argsText.split(" "),
+      timeout: const Duration(seconds: 25),
+    );
 
-    cmdPlus.close();
-
-    return result.output.contains('connected to');
+    return result.output.contains('connected to') ||
+        result.output.contains('already connected');
   }
 
   /// disconnect from a device
   static Future<bool> disconnect(String host) async {
     var argsText = 'disconnect $host';
-    final result = await runCmd(argsText.split(" "));
-
-    cmdPlus.close();
+    final result = await runCmd(
+      argsText.split(" "),
+      timeout: const Duration(seconds: 20),
+    );
 
     return result.output.contains('disconnected ');
   }
@@ -238,27 +331,34 @@ class ADBUtils {
   /// 还需要对连接端口执行一次 [connect]。
   ///
   /// 配对码会写进命令行，所以输出面板里用 * 脱敏，避免明文留在日志里。
-  static Future<PairOutcome> pair(String host, String code) async {
+  /// [fromQr] 为 true 时是扫二维码配对（密码是二维码里带的 12 位随机串），
+  /// 失败提示要按「重新生成二维码」来引导，而不是让用户核对 6 位验证码。
+  static Future<PairOutcome> pair(
+    String host,
+    String code, {
+    bool fromQr = false,
+    Duration timeout = const Duration(seconds: 25),
+  }) async {
     CmdPlusResult result;
     try {
       result = await runCmd(
         ['pair', host, code],
         argsSerialize: (_) => 'pair $host ******',
-      ).timeout(const Duration(seconds: 25));
+        timeout: timeout,
+      ).timeout(timeout + const Duration(seconds: 5));
     } on TimeoutException {
-      cmdPlus.close();
       return PairOutcome(
         success: false,
-        message: '配对超时，请确认手机端配对弹窗没有关闭后重试',
+        message: fromQr
+            ? '扫码配对超时，请重新生成二维码再扫一次'
+            : '配对超时，请确认手机端配对弹窗没有关闭后重试',
         host: host,
       );
     } catch (e) {
-      cmdPlus.close();
       return PairOutcome(success: false, message: '配对失败：$e', host: host);
     }
 
     final text = '${result.output}\n${result.error}';
-    cmdPlus.close();
 
     final serial =
         RegExp(r'guid=adb-([^-\]\s]+)').firstMatch(text)?.group(1)?.trim();
@@ -274,7 +374,7 @@ class ADBUtils {
 
     return PairOutcome(
       success: false,
-      message: _pairFailureMessage(text),
+      message: fromQr ? _qrPairFailureMessage(text) : _pairFailureMessage(text),
       host: host,
     );
   }
@@ -297,11 +397,34 @@ class ADBUtils {
     if (lower.contains('protocol fault')) {
       return '手机端无线调试没有开启，或端口填错了';
     }
+    return _firstLine(text, '配对失败，请重试');
+  }
+
+  /// 扫码配对的失败提示
+  static String _qrPairFailureMessage(String text) {
+    final lower = text.toLowerCase();
+    if (lower.contains('wrong') ||
+        lower.contains('spake2') ||
+        lower.contains('protocol fault')) {
+      return '配对握手失败，二维码可能已经失效，请重新生成再扫';
+    }
+    if (lower.contains('already paired') || lower.contains('known device')) {
+      return '这台设备已经配对过了，直接点 Connect 连接即可';
+    }
+    if (lower.contains('refused') ||
+        lower.contains('cannot connect') ||
+        lower.contains('failed to connect')) {
+      return '连不上手机广播的配对端口，确认手机和电脑在同一网段、且二维码没过期';
+    }
+    return _firstLine(text, '扫码配对失败，请重新生成二维码再试');
+  }
+
+  static String _firstLine(String text, String fallback) {
     final first = text
         .trim()
         .split('\n')
         .firstWhere((line) => line.trim().isNotEmpty, orElse: () => '');
-    return first.isEmpty ? '配对失败，请重试' : first.trim();
+    return first.isEmpty ? fallback : first.trim();
   }
 
   static Future<void> install(
@@ -311,14 +434,17 @@ class ADBUtils {
     }
 
     for (var apkFile in apkFileList) {
-      var args = [
-        '-s',
-        selectedDevice.serialNumber,
-        'install',
-        '-r',
-        apkFile.path
-      ];
-      await runCmd(args, argsSerialize: (args) {
+      await installPath(selectedDevice.serialNumber, apkFile.path);
+    }
+  }
+
+  /// 装一个 apk / 一组 split apk 里的一条。
+  /// 超时给到 5 分钟：大包 + 慢速 USB 在真机上确实会跑很久。
+  static Future<void> installPath(String serialNumber, String path) async {
+    var args = ['-s', serialNumber, 'install', '-r', path];
+    await runCmd(
+      args,
+      argsSerialize: (args) {
         return args
             .asMap()
             .entries
@@ -330,10 +456,9 @@ class ADBUtils {
             })
             .toList()
             .join(" ");
-      });
-
-      cmdPlus.close();
-    }
+      },
+      timeout: const Duration(minutes: 5),
+    );
   }
 
   static Future<void> push(
@@ -346,16 +471,37 @@ class ADBUtils {
     }
 
     for (var apkFile in apkFileList) {
-      var args = [
-        '-s',
+      await pushPath(
         selectedDevice.serialNumber,
-        'push',
-        '--sync',
         apkFile.path,
-        '$targetDir${apkFile.name}'
-      ];
+        targetDir: targetDir,
+        remoteName: apkFile.name,
+      );
+    }
+  }
 
-      await runCmd(args, argsSerialize: (args) {
+  /// 推一个文件到 [targetDir]。
+  /// 超时给到 10 分钟：`push --sync` 大文件走 USB 2.0 也就几 MB/s。
+  static Future<void> pushPath(
+    String serialNumber,
+    String path, {
+    String targetDir = "/sdcard/ADBTools/",
+    String? remoteName,
+  }) async {
+    final name = remoteName ??
+        path.split(RegExp(r'[\\/]')).where((part) => part.isNotEmpty).last;
+    var args = [
+      '-s',
+      serialNumber,
+      'push',
+      '--sync',
+      path,
+      '$targetDir$name'
+    ];
+
+    await runCmd(
+      args,
+      argsSerialize: (args) {
         return args
             .asMap()
             .entries
@@ -367,16 +513,21 @@ class ADBUtils {
             })
             .toList()
             .join(" ");
-      });
-    }
-    cmdPlus.close();
+      },
+      timeout: const Duration(minutes: 10),
+    );
   }
 
   static openTcpipPort(String serialNumber) async {
     var argsText = '-s $serialNumber tcpip 5555';
-    await runCmd(argsText.split(" "));
+    await runCmd(
+      argsText.split(" "),
+      timeout: const Duration(seconds: 30),
+    );
 
-    cmdPlus.close();
+    // tcpip 之后 adb 会短暂重启手机端 adbd，等它把端口监听起来再读属性，
+    // 否则 getprop 常常读到空值，用户看到「端口没开」但其实是还没就绪。
+    await Future.delayed(const Duration(milliseconds: 800));
   }
 
   static Future<bool> checkTcpipOpened(String serialNumber) async {
@@ -385,15 +536,20 @@ class ADBUtils {
 
   static Future<String> getTcpipPort(String serialNumber) async {
     var argsText = '-s $serialNumber shell getprop service.adb.tcp.port';
-    var result = await runCmd(argsText.split(" "));
+    var result = await runCmd(
+      argsText.split(" "),
+      timeout: const Duration(seconds: 15),
+    );
 
-    cmdPlus.close();
     return RegExp(r'\d+').hasMatch(result.output) ? result.output.trim() : '';
   }
 
   static Future<String> getDeviceIp(String serialNumber) async {
     var argsText = '-s $serialNumber shell ip addr show wlan0';
-    final result = await runCmd(argsText.split(" "));
+    final result = await runCmd(
+      argsText.split(" "),
+      timeout: const Duration(seconds: 15),
+    );
 
     if (result.error.isNotEmpty) {
       return "";
@@ -411,6 +567,42 @@ class ADBUtils {
     return "";
   }
 
+  /// 一键切到 Wi-Fi：开 tcpip → 读 IP → connect。
+  ///
+  /// 以前要用户先点「Open TCP/IP」再点「Connect over Wi-Fi」，中间还得等
+  /// adbd 重启；这里把三步串起来，失败时把原因带回去。
+  /// 返回 `address` 形如 `192.168.1.5:5555`，失败时 `error` 非 null。
+  static Future<({String? address, String? error})> switchToWifi(
+      String serialNumber) async {
+    await openTcpipPort(serialNumber);
+
+    var port = await getTcpipPort(serialNumber);
+    if (port.isEmpty) port = '5555';
+
+    String ip = '';
+    for (var attempt = 0; attempt < 3; attempt++) {
+      ip = await getDeviceIp(serialNumber);
+      if (ip.isNotEmpty) break;
+      await Future.delayed(const Duration(milliseconds: 600));
+    }
+    if (ip.isEmpty) {
+      return (
+        address: null,
+        error: '读不到 $serialNumber 的 Wi-Fi IP，确认手机已连上 Wi-Fi',
+      );
+    }
+
+    final address = '$ip:$port';
+    final connected = await connect(address);
+    if (!connected) {
+      return (
+        address: null,
+        error: '连不上 $address，确认电脑和手机在同一网段',
+      );
+    }
+    return (address: address, error: null);
+  }
+
   static void startShizuku(String serialNumber) {
     var argsText =
         '-s $serialNumber shell sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh';
@@ -425,6 +617,25 @@ class ADBUtils {
     var argsText =
         '-s $serialNumber shell ${info.legacyNativeLibraryDir}/$libDir/libshizuku.so';
     runCmd(argsText.split(" "));
+  }
+
+  /// 按 Shizuku 版本自动挑启动方式（1086 之前没有 libshizuku.so，只能跑 start.sh）。
+  ///
+  /// 返回 false 表示手机上没有可用的 Shizuku，界面可以提示用户先装/先授权。
+  static Future<bool> startShizukuAuto(String serialNumber) async {
+    ShizukuPackageInfo info;
+    try {
+      info = await getShizukuPackageInfo(serialNumber);
+    } catch (_) {
+      return false;
+    }
+    final version = int.tryParse(info.versionCode);
+    if (version == null || version < 1086) {
+      startShizuku(serialNumber);
+      return true;
+    }
+    startShizuku2(serialNumber, info);
+    return true;
   }
 
   /// 获取Shizuku版本信息
@@ -472,8 +683,6 @@ class ADBUtils {
     final marketResult = await marketFuture;
     final modelResult = await modelFuture;
 
-    cmdPlus.close();
-
     String brand = brandResult.output.trim();
     String marketName = marketResult.output.trim();
     String modelName = modelResult.output.trim();
@@ -496,7 +705,6 @@ class ADBUtils {
       ['-s', serialNumber, 'shell', 'pm', 'list', 'packages'],
       printOutput: false,
     );
-    cmdPlus.close();
 
     final List<String> packages = <String>[];
     for (final String line in result.output.split('\n')) {
@@ -531,7 +739,6 @@ class ADBUtils {
       );
       final value = result.output.trim();
       if (value.isNotEmpty && value.toLowerCase() != 'unknown') {
-        cmdPlus.close();
         return value;
       }
     }
@@ -548,7 +755,6 @@ class ADBUtils {
       ],
       printOutput: false,
     );
-    cmdPlus.close();
 
     final id = androidId.output.trim();
     if (id.isEmpty || id.toLowerCase() == 'null') return null;
@@ -584,7 +790,6 @@ class ADBUtils {
       ],
       printOutput: false,
     );
-    cmdPlus.close();
 
     return parseDeviceAliasOutput(result.output);
   }
@@ -630,7 +835,6 @@ class ADBUtils {
       ],
       printOutput: false,
     );
-    cmdPlus.close();
 
     final text = '${result.output}${result.error}'.toLowerCase();
     return !text.contains('error') && !text.contains('exception');
@@ -650,7 +854,6 @@ class ADBUtils {
       ],
       printOutput: false,
     );
-    cmdPlus.close();
 
     final text = '${result.output}${result.error}'.toLowerCase();
     return !text.contains('error') && !text.contains('exception');

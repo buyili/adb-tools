@@ -3,9 +3,11 @@ import 'package:adb_tools/models/device.dart';
 import 'package:adb_tools/pages/man_page/left_side/apk_drop_target.dart';
 import 'package:adb_tools/pages/man_page/left_side/device_list.dart';
 import 'package:adb_tools/pages/man_page/left_side/pair_device_dialog.dart';
+import 'package:adb_tools/pages/man_page/left_side/qr_pair_dialog.dart';
 import 'package:adb_tools/pages/man_page/left_side/top_form.dart';
 import 'package:adb_tools/providers/device_list_provider.dart';
 import 'package:adb_tools/utils/adb_utils.dart';
+import 'package:adb_tools/utils/qr_pairing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -34,17 +36,32 @@ class _LeftSideState extends ConsumerState<LeftSide> {
 
   /// 无线调试配对。
   ///
+  /// 先给扫码配对（Android 11+，不用抄 IP 和验证码），对话框里可以切回配对码。
   /// 配对只建立信任，连不上设备；成功后用配对结果里的序列号去 mDNS 广播里
   /// 找这台设备的连接端口并自动 connect，找不到就把 IP 回填，让用户补端口。
   Future<void> onPair({String? ip, String? port}) async {
-    final outcome = await showPairDeviceDialog(
-      context,
-      initialIp: ip ?? _ipController.text.trim(),
-      initialPort: port ?? '',
-    );
+    final qrResult = await showQrPairDialog(context);
+    if (qrResult == null || !mounted) return;
+
+    if (qrResult is QrPairSwitchToCode) {
+      final outcome = await showPairDeviceDialog(
+        context,
+        initialIp: ip ?? _ipController.text.trim(),
+        initialPort: port ?? '',
+      );
+      await _handlePairOutcome(outcome);
+      return;
+    }
+
+    if (qrResult is QrPairPaired) {
+      await _handlePairOutcome(qrResult.outcome);
+    }
+  }
+
+  Future<void> _handlePairOutcome(PairOutcome? outcome) async {
     if (outcome == null || !outcome.success || !mounted) return;
 
-    final address = await _connectPairedDevice(outcome.deviceSerial);
+    final address = await _connectPairedDevice(outcome);
     if (!mounted) return;
 
     if (address != null) {
@@ -65,17 +82,31 @@ class _LeftSideState extends ConsumerState<LeftSide> {
     );
   }
 
-  /// 用配对结果里的序列号，在 mDNS 广播里找同一台设备的连接端口并连接
-  Future<String?> _connectPairedDevice(String? deviceSerial) async {
-    if (deviceSerial == null || deviceSerial.isEmpty) return null;
-
+  /// 用配对结果去 mDNS 广播里找同一台设备的连接端口并连接。
+  ///
+  /// 优先按配对输出里的序列号匹配；手机没在 guid 里带序列号时，退化成
+  /// 「同一个 IP 上的连接服务」。
+  Future<String?> _connectPairedDevice(PairOutcome outcome) async {
+    final host = outcome.host.split(':').first;
     final services = (await ADBUtils.mdnsServices()).services;
-    for (final service in services) {
-      if (service.deviceSerial != deviceSerial) continue;
-      final connected = await ADBUtils.connect(service.address);
-      if (connected) return service.address;
+
+    var service = findConnectService(
+      services,
+      serial: outcome.deviceSerial,
+      host: host,
+    );
+
+    // 刚配对完，手机的连接服务可能晚一两秒才广播出来
+    for (var attempt = 0; service == null && attempt < 3; attempt++) {
+      await Future.delayed(const Duration(milliseconds: 800));
+      final retry = (await ADBUtils.mdnsServices()).services;
+      service = findConnectService(retry,
+          serial: outcome.deviceSerial, host: host);
     }
-    return null;
+
+    if (service == null) return null;
+    final connected = await ADBUtils.connect(service.address);
+    return connected ? service.address : null;
   }
 
   // connect to device and save ip address and port to isar
@@ -147,46 +178,39 @@ class _LeftSideState extends ConsumerState<LeftSide> {
     await ADBUtils.openTcpipPort(device.serialNumber);
   }
 
-  // get device ip and connect
+  /// 一键切到 Wi-Fi：开 tcpip → 读 IP → connect，失败时说清卡在哪一步。
   void onGetIpAndConnect(DeviceInfo device) async {
-    // check tcpip opened
-    var tcpipPort = await ADBUtils.getTcpipPort(device.serialNumber);
-    if (tcpipPort.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please open tcpip port first.')),
-        );
-      }
-      return;
-    }
+    final result = await ADBUtils.switchToWifi(device.serialNumber);
+    if (!mounted) return;
 
-    // get device ip
-    var ip = await ADBUtils.getDeviceIp(device.serialNumber);
-    if (ip.isEmpty) {
-      // show snackbar if ip is empty
-      var snackBar = SnackBar(
-        content: Text('Not found device ip for [${device.serialNumber}].'),
-        action: SnackBarAction(
-          label: 'Close',
-          onPressed: () {
-            // Some code to undo the change.
-            ScaffoldMessenger.of(context).clearSnackBars();
-          },
-        ),
+    final address = result.address;
+    if (address == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(result.error ?? '切换到 Wi-Fi 失败')),
       );
-
-      // Find the ScaffoldMessenger in the widget tree
-      // and use it to show a SnackBar.
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(snackBar);
-      }
       return;
     }
 
-    await ADBUtils.connect(ip);
     // 刷新要先跑完，保存时才能读到 hardwareId 并命中同一台设备的旧记录
     await showConnectedDevices();
-    onSaveDeviceIPAddressToDB(ip, tcpipPort, showExistsSnackBar: false);
+    if (!mounted) return;
+
+    final split = ADBUtils.splitHostPort(address);
+    if (split != null) {
+      onSaveDeviceIPAddressToDB(split.host, split.port,
+          showExistsSnackBar: false);
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已切到 Wi-Fi：$address')),
+    );
+  }
+
+  /// 设备行「填入」：把历史 / mDNS 设备的地址回填到顶部两个输入框
+  void _fillAddressFromDevice(DeviceInfo device) {
+    final split = ADBUtils.splitHostPort(device.serialNumber);
+    if (split == null) return;
+    _ipController.text = split.host;
+    _portController.text = split.port;
   }
 
   @override
@@ -212,6 +236,7 @@ class _LeftSideState extends ConsumerState<LeftSide> {
           flex: 6,
           child: DeviceList(
             onGetIpAndConnect: onGetIpAndConnect,
+            onFillAddress: _fillAddressFromDevice,
             onPair: (ip) => onPair(ip: ip),
           ),
         ),

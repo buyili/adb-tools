@@ -14,12 +14,16 @@ import 'device_list_tile.dart';
 class DeviceList extends ConsumerStatefulWidget {
   final Function(DeviceInfo) onGetIpAndConnect;
 
+  /// 把设备行的地址回填到顶部输入框
+  final Function(DeviceInfo)? onFillAddress;
+
   /// 连接失败时引导用户去配对（无线调试场景）
   final Function(String ip)? onPair;
 
   const DeviceList({
     super.key,
     required this.onGetIpAndConnect,
+    this.onFillAddress,
     this.onPair,
   });
 
@@ -35,12 +39,13 @@ class _DeviceListState extends ConsumerState<DeviceList> {
 
   // start shizuku
   void _onStartShizuku(DeviceInfo device) async {
-    final info = await ADBUtils.getShizukuPackageInfo(device.serialNumber);
-    if (int.parse(info.versionCode) < 1086) {
-      ADBUtils.startShizuku(device.serialNumber);
-      return;
-    }
-    ADBUtils.startShizuku2(device.serialNumber, info);
+    final started = await ADBUtils.startShizukuAuto(device.serialNumber);
+    if (started || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('没读到 Shizuku，先确认手机上已安装并授权 Shizuku。'),
+      ),
+    );
   }
 
   // start brevent (黑域)
@@ -200,6 +205,11 @@ class _DeviceListState extends ConsumerState<DeviceList> {
           onGetIpAndConnect: () {
             widget.onGetIpAndConnect(deviceItem);
           },
+          onFillAddress: widget.onFillAddress == null
+              ? null
+              : () {
+                  widget.onFillAddress!(deviceItem);
+                },
           onStartShizuku: () {
             _onStartShizuku(deviceItem);
           },

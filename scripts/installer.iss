@@ -22,6 +22,15 @@
 ;     (lib/utils/shell_menu_utils.dart, HKCU\Software\Classes\*\shell), so the
 ;     installer intentionally registers no file associations.
 ;   - DisableDirPage=no: power users may want to drop it on another drive.
+;
+;  无人值守安装（和 NSIS 版对齐）：
+;    adb-tools-windows-x.y.z-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART ^
+;        /DIR="D:\Apps\ADBTools" /LOG="install.log"
+;    静默时不创建桌面图标；要图标就加 /TASKS="desktopicon"。
+;
+;  升级时的自带 adb / scrcpy：
+;    默认「保留」现有的 tools（有人会把手里的 platform-tools / scrcpy 换进去），
+;    想跟随安装包覆盖就加 /REPLACETOOLS。
 ; ============================================================================
 
 #ifndef AppVersion
@@ -43,6 +52,11 @@
 #endif
 #ifndef ExeName
   #define ExeName "ADBTools.exe"
+#endif
+; 可选代码签名：ISCC 里配置好 Sign Tool 之后用 /DSignTool=名字 传进来。
+; 没配置就整块跳过，CI 里是编译完再用 signtool 直接签 setup.exe。
+#ifndef SignTool
+
 #endif
 
 #define AppName "ADB Tools"
@@ -83,6 +97,12 @@ AllowNoIcons=yes
 CloseApplications=yes
 RestartApplications=no
 ChangesAssociations=no
+; 支持 /SILENT /VERYSILENT /DIR= /LOG= /TASKS=，见文件头的说明
+UsePreviousAppDir=yes
+#ifdef SignTool
+SignTool={#SignTool}
+SignedUninstaller=yes
+#endif
 
 [Languages]
 ; Add Chinese by dropping ChineseSimplified.isl into Inno Setup's Languages\
@@ -96,7 +116,14 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 ; The whole Flutter release folder: ADBTools.exe, flutter_windows.dll, the
 ; plugin DLLs and data\flutter_assets (which carries adb.exe / scrcpy.exe).
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 内置工具目录单独处理（见下面的两条），这里排除掉。
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "data\flutter_assets\assets\exec\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+; 内置 adb / scrcpy。两条互斥：
+;   ReplaceBundledTools - 全新安装，或用户传了 /REPLACETOOLS：整目录覆盖
+;   KeepBundledTools    - 升级且没传 /REPLACETOOLS：只补缺失的文件，保留用户换过的
+Source: "{#SourceDir}\data\flutter_assets\assets\exec\*"; DestDir: "{app}\data\flutter_assets\assets\exec"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Check: ReplaceBundledTools
+Source: "{#SourceDir}\data\flutter_assets\assets\exec\*"; DestDir: "{app}\data\flutter_assets\assets\exec"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs skipifsourcedoesntexist; Check: KeepBundledTools
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#ExeName}"
@@ -109,3 +136,39 @@ Filename: "{app}\{#ExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flag
 [UninstallDelete]
 ; Remove anything the app created inside its own folder (logs, caches).
 Type: filesandordirs; Name: "{app}"
+
+[Code]
+// 命令行开关：/KEEPTOOLS 强制保留、/REPLACETOOLS 强制覆盖
+function HasSwitch(const Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), Name) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
+// 目标目录里已经有装过的 adb.exe 就认为是升级
+function BundledToolsExist(): Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\data\flutter_assets\assets\exec\win\adb.exe'));
+end;
+
+function ReplaceBundledTools(): Boolean;
+begin
+  if HasSwitch('/KEEPTOOLS') then
+  begin
+    Result := False;
+    Exit;
+  end;
+  Result := HasSwitch('/REPLACETOOLS') or not BundledToolsExist();
+end;
+
+function KeepBundledTools(): Boolean;
+begin
+  Result := not ReplaceBundledTools();
+end;

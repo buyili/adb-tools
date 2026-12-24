@@ -3,6 +3,7 @@ import 'package:adb_tools/models/device.dart';
 import 'package:adb_tools/models/scrcpy_related/scrcpy_config.dart';
 import 'package:adb_tools/providers/config_provider.dart';
 import 'package:adb_tools/providers/device_list_provider.dart';
+import 'package:adb_tools/utils/adb_utils.dart';
 import 'package:adb_tools/utils/device_name.dart';
 import 'package:adb_tools/utils/scrspy_utils.dart';
 import 'package:flutter/material.dart';
@@ -20,6 +21,9 @@ class DeviceListTile extends ConsumerWidget {
   final Function()? onStartBrevent;
   final Function()? onRename;
   final Function()? onClearAlias;
+
+  /// 把这条记录的地址回填到顶部输入框
+  final Function()? onFillAddress;
   final bool isSelected;
 
   const DeviceListTile({
@@ -36,6 +40,7 @@ class DeviceListTile extends ConsumerWidget {
     this.onStartBrevent,
     this.onRename,
     this.onClearAlias,
+    this.onFillAddress,
   });
 
   void _onStartScrcpy(WidgetRef ref) {
@@ -162,6 +167,19 @@ class DeviceListTile extends ConsumerWidget {
 
                   const SizedBox(width: 8),
                 ]
+              ],
+
+              // 地址回填：把历史 / mDNS 记录里的 ip:port 抄到顶部输入框，
+              // 改端口或换地址重连时不用手抄。不挂在 isHistory 上——
+              // mDNS 发现的行不是历史记录，但它同样只有一个 ip:port 可抄。
+              if (onFillAddress != null &&
+                  ADBUtils.splitHostPort(device.serialNumber) != null) ...[
+                IconButton.outlined(
+                  onPressed: onFillAddress,
+                  tooltip: '填入顶部输入框',
+                  icon: const Icon(Icons.north_east, size: 20),
+                ),
+                const SizedBox(width: 8),
               ],
 
               if (device.isHistory) ...[
