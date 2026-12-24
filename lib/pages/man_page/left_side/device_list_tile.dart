@@ -109,7 +109,10 @@ class DeviceListTile extends ConsumerWidget {
               // serial number
               Expanded(child: TileTitle(device: device)),
 
-              if (!device.wifi) ...[
+              // Open TCP/IP + Connect over Wi-Fi：两个按钮都给所有已连接设备。
+              // Wi-Fi 连着的时候也可能要重新 tcpip（换端口 / adbd 重启后重新监听），
+              // 或者按 5555 再连一条；USB 行维持原样，未连接也能先开端口再切 Wi-Fi。
+              if (device.connected || !device.wifi) ...[
                 IconButton.outlined(
                   onPressed: onOpenTcpipPort,
                   tooltip: 'Open TCP/IP',
