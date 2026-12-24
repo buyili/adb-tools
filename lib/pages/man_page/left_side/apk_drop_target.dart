@@ -180,26 +180,34 @@ class _ApkDragTargetState extends ConsumerState<ApkDragTarget> {
                     : Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
               ),
               child: list.isEmpty
-                  ? MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: _pickFiles,
-                        child: Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.add, size: 48, color: Colors.grey.shade500),
-                              const SizedBox(height: 8),
-                              Text(
-                                "Drag and drop files here",
-                                style: TextStyle(color: Colors.grey.shade600),
-                              ),
-                              Text(
-                                "or click to select",
-                                style: TextStyle(color: Colors.grey.shade600),
-                              ),
-                            ],
+                  // 空态只有中间的提示块可点：整块面板可点会把四周空白也变成
+                  // 「添加文件」热区，容易误触。Center 提到最外层，热区落在
+                  // 提示块加上一圈 padding 的范围里。
+                  ? Center(
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _pickFiles,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 24, vertical: 16),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.add,
+                                    size: 48, color: Colors.grey.shade500),
+                                const SizedBox(height: 8),
+                                Text(
+                                  "Drag and drop files here",
+                                  style: TextStyle(color: Colors.grey.shade600),
+                                ),
+                                Text(
+                                  "or click to select",
+                                  style: TextStyle(color: Colors.grey.shade600),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
