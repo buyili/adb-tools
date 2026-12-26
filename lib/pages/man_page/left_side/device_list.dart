@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:adb_tools/components/app_toast.dart';
 import 'package:adb_tools/db/db.dart';
 import 'package:adb_tools/models/device.dart';
 import 'package:adb_tools/providers/device_list_provider.dart';
@@ -41,10 +42,9 @@ class _DeviceListState extends ConsumerState<DeviceList> {
   void _onStartShizuku(DeviceInfo device) async {
     final started = await ADBUtils.startShizukuAuto(device.serialNumber);
     if (started || !mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('没读到 Shizuku，先确认手机上已安装并授权 Shizuku。'),
-      ),
+    AppToast.warning(
+      '没读到 Shizuku',
+      description: '先确认手机上已安装并授权 Shizuku。',
     );
   }
 
@@ -71,16 +71,12 @@ class _DeviceListState extends ConsumerState<DeviceList> {
 
     // 无线调试的连接端口要先配对，连不上时直接把用户引到配对入口
     final ip = device.serialNumber.split(':').first;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('无法连接 ${device.serialNumber}'),
-        action: widget.onPair == null
-            ? null
-            : SnackBarAction(
-                label: '去配对',
-                onPressed: () => widget.onPair!(ip),
-              ),
-      ),
+    final onPair = widget.onPair;
+    AppToast.error(
+      '无法连接设备',
+      description: device.serialNumber,
+      actionLabel: onPair == null ? null : '去配对',
+      onAction: onPair == null ? null : () => onPair(ip),
     );
   }
 
@@ -141,19 +137,20 @@ class _DeviceListState extends ConsumerState<DeviceList> {
 
     if (!mounted) return;
 
-    final String message;
+    final offlineHint = synced ? null : '设备离线，联网后自动同步到手机。';
     if (trimmed.isEmpty) {
-      message = synced
-          ? 'Custom name cleared.'
-          : 'Custom name cleared locally, it will sync when the device is online.';
+      if (synced) {
+        AppToast.success('已清除自定义名称');
+      } else {
+        AppToast.info('已清除自定义名称（仅本机）', description: offlineHint);
+      }
     } else {
-      message = synced
-          ? 'Custom name saved to device.'
-          : 'Custom name saved locally, it will sync when the device is online.';
+      if (synced) {
+        AppToast.success('已保存自定义名称');
+      } else {
+        AppToast.info('已保存自定义名称（仅本机）', description: offlineHint);
+      }
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
   }
 
   @override

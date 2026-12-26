@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:adb_tools/components/app_toast.dart';
 import 'package:adb_tools/db/db.dart';
 import 'package:adb_tools/providers/app_provider.dart';
 import 'package:adb_tools/providers/theme_provider.dart';
+import 'package:adb_tools/utils/app_keys.dart';
 import 'package:adb_tools/utils/setup.dart';
 import 'package:cross_file/cross_file.dart';
 import 'package:flutter/foundation.dart';
@@ -119,10 +121,6 @@ class MainApp extends ConsumerStatefulWidget {
 }
 
 class _MainAppState extends ConsumerState<MainApp> with WidgetsBindingObserver {
-  /// 持有 MaterialApp 内部的 navigator context，
-  /// 用于 toastification.show（需要 Directionality 存在的 context）。
-  final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
-
   @override
   void initState() {
     super.initState();
@@ -173,38 +171,17 @@ class _MainAppState extends ConsumerState<MainApp> with WidgetsBindingObserver {
     }
   }
 
-  /// 将文件添加到待安装列表，并通过 toast 提示结果。
+  /// 将文件添加到待安装列表，并通过提示条告知结果。
   void _addFile(String path) {
     final xfile = XFile(path);
     final files = ref.read(filesProvider);
     final index = files.indexWhere((file) => file.path == path);
-    final navContext = _navKey.currentContext;
-    if (navContext == null) {
-      debugPrint('navContext 还未就绪，跳过 toast');
-    }
     if (index != -1) {
-      if (navContext != null) {
-        toastification.show(
-          context: navContext,
-          title: Text('已存在：${xfile.name}'),
-          description: const Text('该文件已在待安装列表中'),
-          style: ToastificationStyle.minimal,
-          type: ToastificationType.warning,
-          autoCloseDuration: const Duration(seconds: 2),
-        );
-      }
+      AppToast.warning('文件已在待安装列表中', description: xfile.name);
       return;
     }
     ref.read(filesProvider.notifier).state = [...files, xfile];
-    if (navContext != null) {
-      toastification.show(
-        context: navContext,
-        title: Text('已添加：${xfile.name}'),
-        style: ToastificationStyle.minimal,
-        type: ToastificationType.success,
-        autoCloseDuration: const Duration(seconds: 2),
-      );
-    }
+    AppToast.success('已添加文件', description: xfile.name);
   }
 
   @override
@@ -232,7 +209,7 @@ class _MainAppState extends ConsumerState<MainApp> with WidgetsBindingObserver {
     });
 
     return MaterialApp(
-      navigatorKey: _navKey,
+      navigatorKey: appNavigatorKey,
       debugShowCheckedModeBanner: true,
       themeMode: themeMode,
       theme: ThemeData(
@@ -243,10 +220,30 @@ class _MainAppState extends ConsumerState<MainApp> with WidgetsBindingObserver {
         brightness: Brightness.dark,
       ),
       // ToastificationWrapper 放在 builder 里，确保 context 能找到
-      // Directionality（MaterialApp 提供），否则 toastification.show
-      // 会因为 Directionality.of 返回 null 而崩溃。
-      builder: (context, child) => ToastificationWrapper(child: child!),
+      // Directionality（MaterialApp 提供），否则提示浮层会因为
+      // Directionality.of 返回 null 而崩溃。
+      builder: (context, child) => ToastificationWrapper(
+        config: appToastConfig,
+        child: child!,
+      ),
       home: const MainPage(),
     );
   }
+}
+
+/// 全局提示浮层配置：右上角、固定宽度、最多同时 3 条。
+const ToastificationConfig appToastConfig = ToastificationConfig(
+  alignment: Alignment.topRight,
+  itemWidth: 360,
+  maxToastLimit: 3,
+  animationDuration: Duration(milliseconds: 220),
+  marginBuilder: _appToastMargin,
+);
+
+EdgeInsetsGeometry _appToastMargin(
+  BuildContext context,
+  AlignmentGeometry alignment,
+) {
+  // 顶部留出窗口标题栏/内边距的呼吸感，右侧与主界面 12px 内边距对齐
+  return const EdgeInsets.only(top: 12, right: 16);
 }

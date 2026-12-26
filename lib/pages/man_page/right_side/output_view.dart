@@ -1,9 +1,9 @@
+import 'package:adb_tools/components/app_toast.dart';
 import 'package:adb_tools/models/cmd_task.dart';
 import 'package:adb_tools/providers/output_text_model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:toastification/toastification.dart';
 
 TextStyle _textStyle = const TextStyle(fontSize: 12.0);
 
@@ -54,14 +54,7 @@ class _OutputViewState extends ConsumerState<OutputView> {
   /// 复制命令到剪贴板
   void _copyCommand(String cmd) {
     Clipboard.setData(ClipboardData(text: cmd));
-    toastification.show(
-      style: ToastificationStyle.simple,
-      title: const Text('复制成功'),
-      alignment: Alignment.topCenter,
-      autoCloseDuration: const Duration(seconds: 1),
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      foregroundColor: Theme.of(context).colorScheme.primary,
-    );
+    AppToast.success('已复制');
   }
 
   /// 弹窗查看完整输出

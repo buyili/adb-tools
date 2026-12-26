@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:adb_tools/components/app_toast.dart';
 import 'package:adb_tools/db/db.dart';
 import 'package:adb_tools/pages/man_page/left_side.dart';
 import 'package:adb_tools/pages/man_page/right_side.dart';
@@ -12,7 +13,6 @@ import 'package:adb_tools/utils/update_checker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:toastification/toastification.dart';
 import 'package:window_manager/window_manager.dart';
 
 class MainPage extends ConsumerStatefulWidget {
@@ -50,48 +50,45 @@ class _MainPageState extends ConsumerState<MainPage> {
 
   @override
   Widget build(BuildContext context) {
-    return ScaffoldMessenger(
-      key: appScaffoldMessengerKey,
-      child: Scaffold(
-        body: Container(
-          padding: const EdgeInsets.all(12.0),
-          child: Stack(
-            children: [
-              const Row(
+    return Scaffold(
+      body: Container(
+        padding: const EdgeInsets.all(12.0),
+        child: Stack(
+          children: [
+            const Row(
+              children: [
+                Flexible(
+                  flex: 8,
+                  child: LeftSide(),
+                ),
+                SizedBox(width: 16.0),
+                // right side
+                Flexible(
+                  flex: 5,
+                  child: RightSideWidget(),
+                ),
+              ],
+            ),
+            // 左下角：右键菜单 + 退出
+            Positioned(
+              left: 8,
+              bottom: 2,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Flexible(
-                    flex: 8,
-                    child: LeftSide(),
-                  ),
-                  SizedBox(width: 16.0),
-                  // right side
-                  Flexible(
-                    flex: 5,
-                    child: RightSideWidget(),
-                  ),
+                  _ShellMenuButton(),
+                  const SizedBox(width: 4),
+                  _ExitButton(),
                 ],
               ),
-              // 左下角：右键菜单 + 退出
-              Positioned(
-                left: 8,
-                bottom: 2,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _ShellMenuButton(),
-                    const SizedBox(width: 4),
-                    _ExitButton(),
-                  ],
-                ),
-              ),
-              // 右下角版本号，点击弹出 AboutDialog
-              Positioned(
-                right: 8,
-                bottom: 4,
-                child: _VersionChip(),
-              ),
-            ],
-          ),
+            ),
+            // 右下角版本号，点击弹出 AboutDialog
+            Positioned(
+              right: 8,
+              bottom: 4,
+              child: _VersionChip(),
+            ),
+          ],
         ),
       ),
     );
@@ -377,40 +374,26 @@ class _VersionChipState extends State<_VersionChip> {
     String currentVersion,
     String? buildNumber,
   ) async {
-    // 先在按钮上显示 loading，这里简单用 toast + 异步。
-    toastification.show(
-      context: context,
-      title: const Text('正在检查更新…'),
-      style: ToastificationStyle.minimal,
-      autoCloseDuration: const Duration(seconds: 2),
-    );
+    // 先在按钮上显示 loading，这里简单用提示 + 异步。
+    AppToast.info('正在检查更新…');
     try {
       final remote = await UpdateChecker.fetchLatest();
       if (remote == null) {
         if (!context.mounted) return;
-        toastification.show(
-          context: context,
-          title: const Text('无法连接到 GitHub / Gitee'),
-          style: ToastificationStyle.minimal,
-          type: ToastificationType.warning,
-          autoCloseDuration: const Duration(seconds: 3),
-        );
+        AppToast.dismissAll();
+        AppToast.warning('无法连接到 GitHub / Gitee');
         return;
       }
       final cmp = UpdateChecker.compare(currentVersion, remote.tag);
       if (cmp >= 0) {
         if (!context.mounted) return;
-        toastification.show(
-          context: context,
-          title: Text('已是最新版本（v$currentVersion）'),
-          style: ToastificationStyle.minimal,
-          type: ToastificationType.success,
-          autoCloseDuration: const Duration(seconds: 3),
-        );
+        AppToast.dismissAll();
+        AppToast.success('已是最新版本（v$currentVersion）');
         return;
       }
       // 有更新 → 弹窗。
       if (!context.mounted) return;
+      AppToast.dismissAll();
       showDialog(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -436,13 +419,8 @@ class _VersionChipState extends State<_VersionChip> {
       );
     } catch (e) {
       if (!context.mounted) return;
-      toastification.show(
-        context: context,
-        title: Text('检查失败：$e'),
-        style: ToastificationStyle.minimal,
-        type: ToastificationType.error,
-        autoCloseDuration: const Duration(seconds: 4),
-      );
+      AppToast.dismissAll();
+      AppToast.error('检查更新失败', description: '$e');
     }
   }
 
@@ -555,23 +533,10 @@ class _ShellMenuButtonState extends State<_ShellMenuButton> {
     if (!mounted) return;
     setState(() => _loading = false);
     if (ok) {
-      toastification.show(
-        context: context,
-        title: const Text('右键菜单已安装'),
-        style: ToastificationStyle.minimal,
-        type: ToastificationType.success,
-        autoCloseDuration: const Duration(seconds: 2),
-      );
+      AppToast.success('右键菜单已安装');
       await _refreshStatus();
     } else {
-      toastification.show(
-        context: context,
-        title: const Text('安装失败'),
-        description: const Text('无法写入注册表'),
-        style: ToastificationStyle.minimal,
-        type: ToastificationType.error,
-        autoCloseDuration: const Duration(seconds: 3),
-      );
+      AppToast.error('安装失败', description: '无法写入注册表');
     }
   }
 
@@ -581,22 +546,10 @@ class _ShellMenuButtonState extends State<_ShellMenuButton> {
     if (!mounted) return;
     setState(() => _loading = false);
     if (ok) {
-      toastification.show(
-        context: context,
-        title: const Text('右键菜单已移除'),
-        style: ToastificationStyle.minimal,
-        type: ToastificationType.success,
-        autoCloseDuration: const Duration(seconds: 2),
-      );
+      AppToast.success('右键菜单已移除');
       await _refreshStatus();
     } else {
-      toastification.show(
-        context: context,
-        title: const Text('移除失败'),
-        style: ToastificationStyle.minimal,
-        type: ToastificationType.error,
-        autoCloseDuration: const Duration(seconds: 3),
-      );
+      AppToast.error('移除失败');
     }
   }
 

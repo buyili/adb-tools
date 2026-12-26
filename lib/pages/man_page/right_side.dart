@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:adb_tools/ashell_autocomplete.dart';
+import 'package:adb_tools/components/app_toast.dart';
 import 'package:adb_tools/pages/man_page/right_side/clickable_text.dart';
 import 'package:adb_tools/pages/man_page/right_side/output_view.dart';
 import 'package:adb_tools/pages/man_page/right_side/remaining_commands_tooltip.dart';
@@ -363,23 +364,11 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
 
   void _refreshCommands() {
     _loadCommandExamples();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Refreshing commands successfully!'),
-        duration: Duration(seconds: 2),
-      ),
-    );
+    AppToast.success('命令示例已刷新');
   }
 
   void _toggleShowDevices() async {
     refreshDeviceList(ref, printOutput: true);
-  }
-
-  void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
-    );
   }
 
   /// 把命令框里的内容解析成一份「可预览 + 可执行」的计划。
@@ -443,7 +432,7 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
                 ? 'adb -s <serial> install -r <apk 路径>'
                 : 'adb -s $serial install -r <apk 路径>',
             needsDevice: serial == null,
-            execute: () async => _toast('用法：install <apk 的完整路径>'),
+            execute: () async => AppToast.warning('用法：install <apk 的完整路径>'),
           );
         }
         return _CommandPlan(
@@ -451,7 +440,7 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
           needsDevice: false,
           execute: () async {
             if (!File(path).existsSync()) {
-              _toast('文件不存在：$path');
+              AppToast.warning('文件不存在', description: path);
               return;
             }
             await ADBUtils.installPath(serial!, path);
@@ -471,7 +460,7 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
                 ? 'adb -s <serial> push --sync <本地文件> /sdcard/ADBTools/'
                 : 'adb -s $serial push --sync <本地文件> /sdcard/ADBTools/',
             needsDevice: serial == null,
-            execute: () async => _toast('用法：push <本地文件路径>'),
+            execute: () async => AppToast.warning('用法：push <本地文件路径>'),
           );
         }
         final remote = tokens.length > 1 ? tokens[1] : '';
@@ -484,7 +473,7 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
           needsDevice: false,
           execute: () async {
             if (!File(local).existsSync()) {
-              _toast('文件不存在：$local');
+              AppToast.warning('文件不存在', description: local);
               return;
             }
             await ADBUtils.pushPath(
@@ -502,7 +491,12 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
           needsDevice: true,
           execute: () async {
             final started = await ADBUtils.startShizukuAuto(serial!);
-            if (!started) _toast('没读到 Shizuku，先确认手机上已安装并授权');
+            if (!started) {
+              AppToast.warning(
+                '没读到 Shizuku',
+                description: '先确认手机上已安装并授权 Shizuku。',
+              );
+            }
           },
         );
 
@@ -536,7 +530,7 @@ class _RightSideWidgetState extends ConsumerState<RightSideWidget> {
     final plan = _planCommand(text, selectedDevice);
     if (plan == null) return;
     if (plan.needsDevice && selectedDevice == null) {
-      _toast('先选一台设备');
+      AppToast.info('先选一台设备');
       return;
     }
     await plan.execute();

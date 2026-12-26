@@ -1,3 +1,4 @@
+import 'package:adb_tools/components/app_toast.dart';
 import 'package:adb_tools/db/db.dart';
 import 'package:adb_tools/models/mdns_service.dart';
 import 'package:adb_tools/utils/adb_utils.dart';
@@ -214,16 +215,6 @@ bool _refreshInFlight = false;
 /// adb 卡死过：只在「无响应 ↔ 恢复」翻转时各提示一次，不每轮刷屏。
 bool _adbStalled = false;
 
-/// MainPage 那层 `ScaffoldMessenger` 的 key。
-///
-/// 轮询跑在 provider 里，`ref.context` 指向 MainPage 自身；而 MainPage 自己
-/// 又包了一层 `ScaffoldMessenger`（main_page.dart）。从 MainPage 的 context
-/// 往上找，只会找到 MaterialApp 那层根 messenger，那层底下没有注册任何
-/// Scaffold，`showSnackBar` 进去等于扔进黑洞——提示永远不显示。
-/// 所以这里直接拿 MainPage 那层 messenger 的 key 来弹。
-final GlobalKey<ScaffoldMessengerState> appScaffoldMessengerKey =
-    GlobalKey<ScaffoldMessengerState>();
-
 Future<void> refreshDeviceList(WidgetRef ref, {bool printOutput = true}) async {
   if (_refreshInFlight) return;
   _refreshInFlight = true;
@@ -276,17 +267,13 @@ void _noteStalled(String error) {
       .split('\n')
       .map((line) => line.trim())
       .firstWhere((line) => line.isNotEmpty, orElse: () => 'adb 无响应');
-  appScaffoldMessengerKey.currentState?.showSnackBar(
-    SnackBar(content: Text('adb 无响应，10 秒后重试：$first')),
-  );
+  AppToast.warning('adb 无响应，10 秒后重试', description: first);
 }
 
 void _clearStalled() {
   if (!_adbStalled) return;
   _adbStalled = false;
-  appScaffoldMessengerKey.currentState?.showSnackBar(
-    const SnackBar(content: Text('adb 已恢复')),
-  );
+  AppToast.success('adb 已恢复');
 }
 
 /// mDNS 发现的设备用一个独立的 state 标记，界面据此决定按钮
@@ -645,11 +632,6 @@ void _updateDbDevices(
 
   if (merged.removed > 0) {
     debugPrint('已合并 ${merged.removed} 条重复的设备地址记录');
-    final context = ref.context;
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已合并 ${merged.removed} 条重复的设备记录')),
-      );
-    }
+    AppToast.info('已合并 ${merged.removed} 条重复的设备记录');
   }
 }

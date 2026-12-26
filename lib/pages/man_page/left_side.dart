@@ -1,3 +1,4 @@
+import 'package:adb_tools/components/app_toast.dart';
 import 'package:adb_tools/db/db.dart';
 import 'package:adb_tools/models/device.dart';
 import 'package:adb_tools/pages/man_page/left_side/apk_drop_target.dart';
@@ -65,9 +66,7 @@ class _LeftSideState extends ConsumerState<LeftSide> {
     if (!mounted) return;
 
     if (address != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('配对成功，已连接到 $address')),
-      );
+      AppToast.success('配对成功，已连接到设备', description: address);
       await showConnectedDevices();
       return;
     }
@@ -75,10 +74,9 @@ class _LeftSideState extends ConsumerState<LeftSide> {
     // mDNS 没有广播连接端口：把 IP 填好，端口留给用户补
     _ipController.text = outcome.host.split(':').first;
     _portController.text = '';
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('配对成功。请填上手机「无线调试」页面显示的端口，再点 Connect。'),
-      ),
+    AppToast.warning(
+      '配对成功，还需填连接端口',
+      description: '按手机「无线调试」页面显示的端口填好，再点 Connect。',
     );
   }
 
@@ -148,9 +146,7 @@ class _LeftSideState extends ConsumerState<LeftSide> {
       if (existing.serialNumber == serialNumber) {
         // 地址也一样，说明记录已存在
         if (showExistsSnackBar) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('$serialNumber already exists.')),
-          );
+          AppToast.warning('$serialNumber 已在设备列表中');
         }
         return;
       }
@@ -185,9 +181,7 @@ class _LeftSideState extends ConsumerState<LeftSide> {
 
     final address = result.address;
     if (address == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(result.error ?? '切换到 Wi-Fi 失败')),
-      );
+      AppToast.error(result.error ?? '切换到 Wi-Fi 失败');
       return;
     }
 
@@ -200,9 +194,7 @@ class _LeftSideState extends ConsumerState<LeftSide> {
       onSaveDeviceIPAddressToDB(split.host, split.port,
           showExistsSnackBar: false);
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已切到 Wi-Fi：$address')),
-    );
+    AppToast.success('已切到 Wi-Fi', description: address);
   }
 
   /// 设备行「填入」：把历史 / mDNS 设备的地址回填到顶部两个输入框
