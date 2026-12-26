@@ -182,16 +182,29 @@ class _ApkDragTargetState extends ConsumerState<ApkDragTarget> {
               child: list.isEmpty
                   // 空态只有中间的提示块可点：整块面板可点会把四周空白也变成
                   // 「添加文件」热区，容易误触。Center 提到最外层，热区落在
-                  // 提示块加上一圈 padding 的范围里。
+                  // 提示块的范围里。
+                  // 提示块带一圈描边，让可点的投放区有明确边界；颜色比外层框淡一档，
+                  // 免得框套框内外一样重。边框内侧即热区，外圈留白只接拖放。
                   ? Center(
                       child: MouseRegion(
                         cursor: SystemMouseCursors.click,
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: _pickFiles,
-                          child: Padding(
+                          child: Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 24, vertical: 16),
+                                horizontal: 28, vertical: 20),
+                            decoration: BoxDecoration(
+                              border: Border.all(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .outline
+                                    .withValues(alpha: 0.6),
+                                width: 1,
+                              ),
+                              borderRadius:
+                                  const BorderRadius.all(Radius.circular(8.0)),
+                            ),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
