@@ -74,6 +74,21 @@ Tag 固定命名为 `v<Version>`（带 v 前缀），annotated tag 内容自动�
 
 ---
 
+## CI 发版（GitHub Actions）
+
+推 tag 之后，云端也会发一次版，构建和发布分在两个工作流里：
+
+| 工作流 | 职责 |
+|--------|------|
+| `build_and_artifact_windows.yml` | `flutter build windows --release` → 裁剪 → zip + setup.exe → 上传 artifact。tag 构建额外写 `release-meta.json`；主分支构建没有这个文件，因此不会发版 |
+| `release.yml` | 构建成功后按 run-id 取回 artifact，创建 GitHub Release。说明优先取 `CHANGELOG.md` 里 `## [<version>]` 段落，取不到则用 GitHub 自动生成的说明；tag 带 `-`（如 `v0.12.0-beta.1`）标为 prerelease |
+
+**重发**：Actions → Release → Run workflow，填那次构建的 run id（在该 run 页面 URL 里，形如 `/actions/runs/<run_id>`）。已存在的 Release 会更新说明并 `--clobber` 覆盖同名资产。
+
+和本脚本的关系：脚本推 tag + 自己创建 Release，CI 随后也会发同版本 —— 两者不冲突（CI 走「已存在则覆盖」分支），但同一版本会被写两次，最终资产以 CI 构建结果为准。只想让 CI 发版时，本地到「推 tag」这一步就停下即可。
+
+---
+
 ## 参数详解
 
 | 参数 | 类型 | 必填 | 说明 |

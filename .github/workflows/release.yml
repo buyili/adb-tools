@@ -1,0 +1,191 @@
+name: Release
+
+# 构建与发版解耦：
+#   build_and_artifact_windows.yml 只出 zip + setup.exe（tag 构建额外写 release-meta.json）
+#   本工作流拿那次构建的 run-id 下载产物，再创建 / 更新 GitHub Release
+#   - tag 推送：构建跑完后自动发版
+#   - 手动重发：Actions -> Release -> Run workflow，填构建工作流的 run id
+on:
+  workflow_run:
+    workflows: ["Build ADB Tools"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "构建工作流（Build ADB Tools）的 run id，在该 run 的页面 URL 里"
+        required: true
+        type: string
+
+permissions:
+  contents: write   # 创建 Release、上传资产
+  actions: read     # 跨 run 下载 artifact
+
+concurrency:
+  group: release-${{ github.event.workflow_run.head_sha || inputs.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ github.event.workflow_run.id || inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pattern: ADBTools-Windows
+          path: artifacts
+
+      # release-meta.json 只有 tag 构建才有：主分支的普通构建到这里就结束，不会误发版
+      - name: Read release meta
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          meta=$(find artifacts -name release-meta.json -print -quit)
+          if [ -z "$meta" ]; then
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+          cat "$meta"
+          for key in tag version version_info zip setup; do
+            echo "$key=$(jq -r ".$key // empty" "$meta")" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Skip notice
+        if: steps.meta.outputs.should_release != 'true'
+        run: echo "不是 tag 构建（产物里没有 release-meta.json），跳过发版。"
+
+      - name: Locate artifacts
+        id: assets
+        if: steps.meta.outputs.should_release == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip=$(find artifacts -name 'adb-tools-windows-*.zip' -print -quit)
+          setup=$(find artifacts -name 'adb-tools-windows-*-setup.exe' -print -quit)
+          if [ -z "$zip" ]; then
+            echo "::error::产物里找不到 adb-tools-windows-*.zip"
+            exit 1
+          fi
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+          echo "setup=$setup" >> "$GITHUB_OUTPUT"
+          ls -l "$zip"
+          if [ -n "$setup" ]; then ls -l "$setup"; fi
+
+      # 只为拿 CHANGELOG.md：checkout 到这次发布的 tag
+      - name: Checkout release tag
+        if: steps.meta.outputs.should_release == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+          fetch-depth: 1
+
+      # 说明优先取 CHANGELOG 里该版本的段落，取不到就交给 gh --generate-notes
+      - name: Compose release notes
+        id: notes
+        if: steps.meta.outputs.should_release == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          ZIP: ${{ steps.assets.outputs.zip }}
+          SETUP: ${{ steps.assets.outputs.setup }}
+        run: |
+          set -euo pipefail
+          python3 - "$VERSION" <<'PY'
+          import re, sys
+          ver = sys.argv[1]
+          lines = []
+          try:
+              lines = open('CHANGELOG.md', encoding='utf-8').read().splitlines()
+          except FileNotFoundError:
+              pass
+          start = None
+          for i, ln in enumerate(lines):
+              if re.match(r'^##\s*\[%s\]' % re.escape(ver), ln):
+                  start = i + 1
+                  break
+          body = []
+          if start is not None:
+              for ln in lines[start:]:
+                  if re.match(r'^##\s', ln):
+                      break
+                  body.append(ln)
+          open('notes.md', 'w', encoding='utf-8').write('\n'.join(body).strip() + '\n')
+          PY
+          sed -i -e 's/[[:space:]]*$//' notes.md
+          if grep -q '[^[:space:]]' notes.md; then
+            echo "generated=false" >> "$GITHUB_OUTPUT"
+            echo "CHANGELOG.md 里找到 [$VERSION] 段落"
+          else
+            echo "generated=true" >> "$GITHUB_OUTPUT"
+            echo "CHANGELOG.md 里没有 [$VERSION] 段落，改用 GitHub 自动生成的说明"
+            : > notes.md
+          fi
+
+          # 资产表：文件名 + 大小 + sha256，跟本地 release.ps1 的输出风格一致
+          {
+            echo ""
+            echo "### 下载"
+            echo ""
+            echo "| 文件 | 大小 | SHA256 |"
+            echo "| --- | --- | --- |"
+            for f in "$ZIP" "$SETUP"; do
+              if [ -n "$f" ] && [ -f "$f" ]; then
+                printf '| `%s` | %s | `%s` |\n' "$(basename "$f")" "$(du -h "$f" | cut -f1)" "$(sha256sum "$f" | cut -d' ' -f1)"
+              fi
+            done
+          } >> notes.md
+
+      - name: Create or update release
+        id: publish
+        if: steps.meta.outputs.should_release == 'true'
+        shell: bash
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          ZIP: ${{ steps.assets.outputs.zip }}
+          SETUP: ${{ steps.assets.outputs.setup }}
+          GENERATED: ${{ steps.notes.outputs.generated }}
+        run: |
+          set -euo pipefail
+          files=("$ZIP")
+          if [ -n "$SETUP" ]; then files+=("$SETUP"); fi
+
+          flags=()
+          case "$TAG" in
+            *-*) flags+=(--prerelease) ;;   # v0.12.0-beta.1 这类预发布
+          esac
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在：更新说明并覆盖资产"
+            if [ "$GENERATED" = "false" ]; then
+              gh release edit "$TAG" --notes-file notes.md
+            fi
+            gh release upload "$TAG" "${files[@]}" --clobber
+          elif [ "$GENERATED" = "false" ]; then
+            gh release create "$TAG" "${files[@]}" \
+              --title "ADB Tools $VERSION" --notes-file notes.md "${flags[@]}"
+          else
+            gh release create "$TAG" "${files[@]}" \
+              --title "ADB Tools $VERSION" --generate-notes "${flags[@]}"
+          fi
+
+          echo "url=$(gh release view "$TAG" --json url -q .url)" >> "$GITHUB_OUTPUT"
+
+      - name: Write job summary
+        if: steps.publish.outputs.url != ''
+        run: |
+          {
+            echo "### Release ${{ steps.meta.outputs.tag }}"
+            echo ""
+            echo "- 版本：${{ steps.meta.outputs.version }}"
+            echo "- 说明来源：${{ steps.notes.outputs.generated == 'true' && 'GitHub 自动生成' || 'CHANGELOG.md' }}"
+            echo "- 地址：${{ steps.publish.outputs.url }}"
+            echo "- 构建 run：${{ github.event.workflow_run.id || inputs.run_id }}"
+          } >> "$GITHUB_STEP_SUMMARY"

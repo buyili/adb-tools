@@ -65,7 +65,14 @@ flutter build windows --release
 
 脚本根据 `git remote get-url origin` 自动识别 GitHub / Gitee。详细参数和常见问题见 [scripts/release-usage.md](scripts/release-usage.md)。
 
-推 tag（`v*`）时 GitHub Actions 也会自动构建、出 zip + setup.exe 并发 Release（`.github/workflows/build_and_artifact_windows.yml`）。
+### CI 发版（构建与发布分开）
+
+推送 tag（`v*`）后 GitHub Actions 分两步走：
+
+1. `build_and_artifact_windows.yml`：构建 Windows 包，上传 artifact（zip + setup.exe）。tag 构建额外写一份 `release-meta.json`，主分支构建没有这个文件。
+2. `release.yml`：等构建跑完，按 run-id 下载产物并创建 GitHub Release。说明优先取 `CHANGELOG.md` 里对应版本的段落，取不到就用 GitHub 自动生成的说明；tag 带 `-` 后缀（如 `v0.12.0-beta.1`）标为预发布。
+
+发布失败不用重新构建：Actions → Release → Run workflow，填那次构建的 run id（在该 run 的页面 URL 里）即可重发；已存在的 Release 会更新说明并覆盖同名资产。
 
 ## 安装包（Inno Setup）
 
