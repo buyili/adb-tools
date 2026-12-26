@@ -4,6 +4,12 @@
 
 分类：**新增**（feat）、**修复**（fix）、**变更**（重构 / 样式 / 交互调整）、**构建与发布**（CI、打包、脚本）。
 
+## [0.11.2] - 2026-12-26
+
+### 构建与发布
+
+- 内置 adb 升级到 platform-tools 37.0.3（Windows / Linux / macOS 三平台同步替换 `adb`，Windows 另换 `AdbWinApi.dll`、`AdbWinUsbApi.dll`），adb 协议版本仍为 1.0.41。
+
 ## [0.11.1] - 2026-12-26
 
 ### 修复
