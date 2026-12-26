@@ -20,7 +20,7 @@ A simple GUI for ADB and Scrcpy (Flutter Windows desktop app).
 - [Flutter](https://docs.flutter.dev/get-started/install/windows) stable
 - Visual Studio 2022 with **"Desktop development with C++"** workload
 - [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools) (adb) ≥ 1.0.41
-- [Scrcpy](https://github.com/Genymobile/scrcpy) ≥ v3.2
+- [Scrcpy](https://github.com/Genymobile/scrcpy) ≥ v5.0.1
 
 ```powershell
 flutter doctor          # Make sure the Windows toolchain is all green

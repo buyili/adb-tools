@@ -9,6 +9,7 @@
 ### 构建与发布
 
 - 内置 adb 升级到 platform-tools 37.0.3（Windows / Linux / macOS 三平台同步替换 `adb`，Windows 另换 `AdbWinApi.dll`、`AdbWinUsbApi.dll`），adb 协议版本仍为 1.0.41。
+- 内置 scrcpy 从 3.2 升级到 5.0.1（三平台同步替换 `scrcpy`、`scrcpy-server`、`scrcpy.1`）。Windows 侧换成 SDL3 + FFmpeg 9 那套 DLL（`SDL3.dll`、`avcodec-63`、`avformat-63`、`avutil-61`、`swresample-7`），删掉 3.2 的 `SDL2.dll`、`avcodec-61` 等旧依赖和已不再提供的 `scrcpy-console.bat`；`icon.png`、随包 adb 保持不变。投屏参数（`-s`、`-S`、`--show-touches`、`--stay-awake`、`-b`、`--max-size` 等）在 5.0.1 全部有效，视频仍默认走显卡硬解。
 
 ## [0.11.1] - 2026-12-26
 

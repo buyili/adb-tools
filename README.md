@@ -25,7 +25,7 @@
 - [Flutter](https://docs.flutter.dev/get-started/install/windows) stable
 - Visual Studio 2022（勾选 **"使用 C++ 的桌面开发"** 工作负载）
 - [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)（adb）≥ 1.0.41
-- [Scrcpy](https://github.com/Genymobile/scrcpy) ≥ v3.2
+- [Scrcpy](https://github.com/Genymobile/scrcpy) ≥ v5.0.1
 
 ```powershell
 flutter doctor          # 确认 Windows 工具链就绪
