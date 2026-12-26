@@ -10,6 +10,7 @@ A simple GUI for ADB and Scrcpy (Flutter Windows desktop app).
 - Push/pull files between PC and device
 - One-click [Shizuku](https://shizuku.rikka.app/) launcher
 - Preset adb commands (e.g. `adb shell vm size`, `adb shell getprop service.adb.tcp.port`) — click to run
+- **ADB environment check** (bottom-left icon): lists every adb on `PATH` with its version, shows the running adb server version (and which process owns port 5037), and lets you switch the adb used to run commands
 - **Light / Dark / Follow System** themes, with window title-bar brightness and app icon synchronized
 - Version chip in the bottom-right corner — click for About dialog with release history and remote update check
 

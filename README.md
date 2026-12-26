@@ -15,6 +15,7 @@
 - 收录常用 adb 命令，可一键执行（`adb shell vm size`、`adb shell getprop service.adb.tcp.port` 等）
 - 命令框除 `adb …` / `shell …` 外，还认 `scrcpy …`、`install <apk>`、`push <文件>`、`shizuku`、`brevent`、`tcpip` 这些关键字
 - 每条 adb 命令都有超时（默认 120s，install 5 分钟、push 10 分钟），卡住会杀进程并说明，不会一直转圈
+- **ADB 环境检测**（左下角图标）：列出 PATH 里所有 adb、各自版本号、以及运行中的 adb server 版本（含持有 5037 的进程来源），可一键切换执行命令用的 adb
 - **浅 / 深 / 跟随系统** 三种主题，主题切换时同步更换标题栏亮度和窗口图标
 - 主界面右下角显示版本号，点击弹出关于对话框（含发布历史 + 一键远端版本检查）
 

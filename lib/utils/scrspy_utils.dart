@@ -6,6 +6,7 @@ import 'package:adb_tools/providers/app_provider.dart';
 import 'package:process_run/process_run.dart';
 
 import '../providers/output_text_model.dart';
+import 'adb_env.dart';
 
 class ScrcpyUtils {
   static const String cmd = "scrcpy";
@@ -19,6 +20,10 @@ class ScrcpyUtils {
     var controller = ShellLinesController();
     var shell = Shell(
         workingDirectory: workDir,
+        // 指定过 adb 就一并交给 scrcpy（它按环境变量 ADB 找 client），
+        // 避免「投屏能连、面板连不上」这种两个 client 版本不一致的怪现象。
+        // 没指定时为 null，行为与历史版本一致。
+        environment: AdbEnv.scrcpyEnv,
         stdoutEncoding: utf8,
         stderrEncoding: utf8,
         stdout: controller.sink,

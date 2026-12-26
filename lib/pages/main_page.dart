@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'package:adb_tools/components/app_toast.dart';
 import 'package:adb_tools/db/db.dart';
+import 'package:adb_tools/pages/adb_env_dialog.dart';
 import 'package:adb_tools/pages/man_page/left_side.dart';
 import 'package:adb_tools/pages/man_page/right_side.dart';
+import 'package:adb_tools/providers/adb_env_provider.dart';
 import 'package:adb_tools/providers/device_list_provider.dart';
 import 'package:adb_tools/utils/changelog.dart';
 import 'package:adb_tools/utils/dialog_utils.dart';
@@ -69,14 +71,18 @@ class _MainPageState extends ConsumerState<MainPage> {
                 ),
               ],
             ),
-            // 左下角：右键菜单 + 退出
+            // 左下角：右键菜单 + ADB 环境 + 退出
             Positioned(
               left: 8,
               bottom: 2,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _ShellMenuButton(),
+                  const _ShellMenuButton(),
+                  const SizedBox(width: 6),
+                  const _ToolbarDivider(),
+                  const SizedBox(width: 6),
+                  const _AdbEnvButton(),
                   const SizedBox(width: 4),
                   _ExitButton(),
                 ],
@@ -670,6 +676,47 @@ class _ShellMenuButtonState extends State<_ShellMenuButton> {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// 左下角工具行的分组竖线：把「文件 / 菜单类」与「环境类」入口分开
+class _ToolbarDivider extends StatelessWidget {
+  const _ToolbarDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 1,
+      height: 14,
+      color: Theme.of(context).colorScheme.outlineVariant,
+    );
+  }
+}
+
+/// 左下角「ADB 环境」入口。
+///
+/// 图标颜色反映当前状态：手动指定过 adb 用 primary，自动（PATH）用 outline。
+/// 具体用的哪个 adb 放在 tooltip 里，点开是检测面板。
+class _AdbEnvButton extends ConsumerWidget {
+  const _AdbEnvButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(adbEnvProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final color = state.isPinned ? scheme.primary : scheme.outline;
+
+    return Tooltip(
+      message: 'ADB 环境 · ${state.label}',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(4),
+        onTap: () => showAdbEnvDialog(context),
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Icon(Icons.developer_board, size: 18, color: color),
+        ),
       ),
     );
   }

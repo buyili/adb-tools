@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:adb_tools/providers/app_provider.dart';
+import 'package:adb_tools/utils/adb_env.dart';
 import 'package:adb_tools/utils/const.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 
@@ -36,6 +37,9 @@ class SteupUtils {
     // ref.read(execDirProvider.notifier).update((state) => execPath);
     workDir = execPath;
     logger.i('exec path: $execPath');
+
+    // workDir 就绪后才能算出「内置 adb」的路径，这里读回上次选定的 adb
+    await AdbEnv.load();
   }
 
   static Future<String> _getExecPath() async {
