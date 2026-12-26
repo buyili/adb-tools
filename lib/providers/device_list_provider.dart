@@ -204,34 +204,82 @@ final selectedDeviceProvider = StateProvider<DeviceInfo?>((ref) {
   return null;
 });
 
+/// 上一轮刷新是否还在跑。
+///
+/// 10 秒一次的轮询撞上 adb server 卡死时，旧代码会一轮接一轮地起新进程
+/// （单条命令要等到 120 秒超时才回来），后台能堆出十几个 `adb devices -l`。
+/// 上一轮没回来就直接跳过这一轮。
+bool _refreshInFlight = false;
+
+/// adb 卡死过：只在「无响应 ↔ 恢复」翻转时各提示一次，不每轮刷屏。
+bool _adbStalled = false;
+
 Future<void> refreshDeviceList(WidgetRef ref, {bool printOutput = true}) async {
-  final deviceListNotifier = ref.read(deviceListNotifierProvider);
-  List<DeviceInfo> tempConnectedDevices =
-      await ADBUtils.devices(printOutput: printOutput);
+  if (_refreshInFlight) return;
+  _refreshInFlight = true;
+  try {
+    final deviceListNotifier = ref.read(deviceListNotifierProvider);
+    final scan = await ADBUtils.scanDevices(printOutput: printOutput);
 
-  // 对已连接的设备获取友好的品牌和型号名称
-  await _enrichDeviceNames(tempConnectedDevices);
+    if (!scan.ok) {
+      // 这轮拿不到可信结果：保留上一次的设备列表，别把界面清成「0 台」。
+      _noteStalled(ref, scan.error);
+      return;
+    }
+    _clearStalled(ref);
 
-  // 套用自定义名称（手机端为准，本机镜像兜底）
-  await _applyDeviceAliases(tempConnectedDevices);
+    List<DeviceInfo> tempConnectedDevices = scan.devices;
 
-  deviceListNotifier.setConnectedDevices(tempConnectedDevices);
+    // 对已连接的设备获取友好的品牌和型号名称
+    await _enrichDeviceNames(tempConnectedDevices);
 
-  // mDNS 发现局域网里开着无线调试的设备（只列还没连上的）
-  await _scanMdns(deviceListNotifier);
+    // 套用自定义名称（手机端为准，本机镜像兜底）
+    await _applyDeviceAliases(tempConnectedDevices);
 
-  var selectedDevice = ref.read(selectedDeviceProvider);
-  if (selectedDevice != null) {
-    var idx = tempConnectedDevices
-        .indexWhere((ele) => ele.serialNumber == selectedDevice.serialNumber);
-    ref.read(selectedDeviceProvider.notifier).state =
-        idx != -1 ? tempConnectedDevices[idx] : null;
+    deviceListNotifier.setConnectedDevices(tempConnectedDevices);
+
+    // mDNS 发现局域网里开着无线调试的设备（只列还没连上的）
+    await _scanMdns(deviceListNotifier);
+
+    var selectedDevice = ref.read(selectedDeviceProvider);
+    if (selectedDevice != null) {
+      var idx = tempConnectedDevices.indexWhere(
+          (ele) => ele.serialNumber == selectedDevice.serialNumber);
+      ref.read(selectedDeviceProvider.notifier).state =
+          idx != -1 ? tempConnectedDevices[idx] : null;
+    }
+
+    // 历史设备（含离线设备）也走本机镜像
+    deviceListNotifier.applyAliases(await Db.getDeviceAliases());
+
+    _updateDbDevices(ref, tempConnectedDevices);
+  } finally {
+    _refreshInFlight = false;
   }
+}
 
-  // 历史设备（含离线设备）也走本机镜像
-  deviceListNotifier.applyAliases(await Db.getDeviceAliases());
+/// adb 无响应时的提示：只在本轮第一次卡住时说一句，附上原因首行。
+void _noteStalled(WidgetRef ref, String error) {
+  if (_adbStalled) return;
+  _adbStalled = true;
+  final context = ref.context;
+  if (!context.mounted) return;
+  final first = error
+      .split('\n')
+      .map((line) => line.trim())
+      .firstWhere((line) => line.isNotEmpty, orElse: () => 'adb 无响应');
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text('adb 无响应，10 秒后重试：$first')),
+  );
+}
 
-  _updateDbDevices(ref, tempConnectedDevices);
+void _clearStalled(WidgetRef ref) {
+  if (!_adbStalled) return;
+  _adbStalled = false;
+  final context = ref.context;
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context)
+      .showSnackBar(const SnackBar(content: Text('adb 已恢复')));
 }
 
 /// mDNS 发现的设备用一个独立的 state 标记，界面据此决定按钮

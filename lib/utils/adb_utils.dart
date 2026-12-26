@@ -47,9 +47,24 @@ class MdnsScanResult {
   bool get ok => error == null;
 }
 
+/// `adb devices -l` 的一次结果。
+///
+/// [ok] 为 false 表示命令本身没跑通（超时、server 异常），设备列表不可信，
+/// 和「跑通了但一台设备都没有」是两回事。
+class DeviceScanResult {
+  final List<DeviceInfo> devices;
+  final bool ok;
+  final String error;
+
+  const DeviceScanResult({
+    required this.devices,
+    required this.ok,
+    this.error = '',
+  });
+}
+
 class ADBUtils {
   static const cmd = 'adb';
-
   /// 默认超时。
   ///
   /// 之前每条命令都是无限期等待，一旦 adb server 卡住（比如手机拔线、
@@ -57,11 +72,19 @@ class ADBUtils {
   /// 界面也拿不到结果。慢命令（install / push / dumpsys）在调用处单独放宽。
   static const Duration defaultTimeout = Duration(seconds: 120);
 
+  /// 设备列表与信息补全的超时：`adb devices -l` 正常 0.1 秒，server 冷启动 2 秒左右，
+  /// 6 秒足够判断「这回是真卡住了」，也不至于把 10 秒的刷新周期顶穿。
+  static const Duration deviceTimeout = Duration(seconds: 6);
+
+  /// 单台设备补信息（getprop 串几次）的超时。
+  static const Duration enrichTimeout = Duration(seconds: 6);
+
   static Future<CmdPlusResult> runCmd(
     List<String> args, {
     ArgsSerializeCallback? argsSerialize,
     bool printOutput = true,
     Duration timeout = defaultTimeout,
+    bool retryOnTransient = false,
   }) async {
     // get OutputTextModel instance.
     OutputTextNotifier notifier = OutputTextModelFactory.getIns();
@@ -74,7 +97,13 @@ class ADBUtils {
       taskIndex = notifier.addTask('$cmd $argsText');
     }
 
-    final result = await exec(args, timeout: timeout);
+    var result = await exec(args, timeout: timeout);
+    // 瞬时失败（server 没起来/起来了就死/握手读不到 OKAY）自动再跑一次，
+    // 面板只在最后更新一次，不刷两行。
+    if (retryOnTransient && isTransient('${result.output}\n${result.error}')) {
+      await Future.delayed(const Duration(milliseconds: 300));
+      result = await exec(args, timeout: timeout);
+    }
 
     if (printOutput) {
       notifier.updateTask(taskIndex,
@@ -88,12 +117,29 @@ class ADBUtils {
     return result;
   }
 
+  /// adb 的三类瞬时故障文案：server 没起来、起来了就死、握手读不到 `OKAY`。
+  /// 出现这些字样时再跑一次往往就过了，不是命令本身有问题。
+  static const List<String> transientSigns = [
+    'could not read ok from adb server',
+    'failed to start daemon',
+    'cannot connect to daemon',
+  ];
+
+  static bool isTransient(String text) {
+    final lower = text.toLowerCase();
+    return transientSigns.any(lower.contains);
+  }
+
   /// 真正执行 adb 的地方。
   ///
   /// 用 [Process.start] 而不是 `Process.run`：只有握着进程句柄，超时才杀得掉。
   /// stdout / stderr 用流式读取边读边等退出码，`adb shell dumpsys` 这类几十 MB
   /// 的输出不会把管道塞满（Windows 匿名管道缓冲只有 64 KB，塞满后父子互等，
   /// 表现为「命令必超时」）。
+  ///
+  /// **不要开 `runInShell`**：那会让 Windows 起一层 `cmd.exe` 再转给 adb，
+  /// 超时时 `kill()` 只杀得掉 cmd.exe，真正的 adb.exe 变成孤儿继续抱着 5037 的连接，
+  /// 于是每 10 秒的轮询就在后台堆一个退不出的 `adb devices -l`。
   static Future<CmdPlusResult> exec(
     List<String> args, {
     Duration timeout = defaultTimeout,
@@ -104,7 +150,6 @@ class ADBUtils {
         cmd,
         args,
         workingDirectory: workDir,
-        runInShell: true,
       );
     } catch (e) {
       return CmdPlusResult(exitCode: -1, output: '', error: '无法启动 adb：$e');
@@ -182,16 +227,29 @@ class ADBUtils {
     return (host: match.group(1)!, port: match.group(2)!);
   }
 
-  static Future<List<DeviceInfo>> devices({
+  /// `adb devices -l`：设备列表 + 这一轮到底有没有拿到可信结果。
+  ///
+  /// [ok] 为 false 时（报错、超时）[devices] 不可信，调用方应该保留上一次的列表，
+  /// 而不是把界面清成「0 台」。
+  static Future<DeviceScanResult> scanDevices({
     bool printOutput = true,
+    Duration timeout = deviceTimeout,
   }) async {
     /// Run any commands
     var argsText = 'devices -l';
 
-    final result = await runCmd(argsText.split(" "), printOutput: printOutput);
+    final result = await runCmd(
+      argsText.split(" "),
+      printOutput: printOutput,
+      timeout: timeout,
+      retryOnTransient: true,
+    );
+
+    final text = '${result.output}\n${result.error}';
+    final failed = result.exitCode != 0 || _looksFailed(text);
 
     List<DeviceInfo> devices = [];
-    if (result.error.isEmpty) {
+    if (!failed) {
       /// Extract the host names from the output.
       var pattern = RegExp(
           r'\n(.+)\b +(offline|device|no device) product:(.+) model:(.+) device:(.+) transport_id:(.+)');
@@ -217,7 +275,18 @@ class ADBUtils {
       }
     }
 
-    return devices;
+    return DeviceScanResult(
+      devices: devices,
+      ok: !failed,
+      error: result.error,
+    );
+  }
+
+  static Future<List<DeviceInfo>> devices({
+    bool printOutput = true,
+  }) async {
+    final scan = await scanDevices(printOutput: printOutput);
+    return scan.devices;
   }
 
   /// 判断一个 serial 是不是 adb server 自动 mDNS 连接造出来的「服务名地址」
@@ -669,14 +738,17 @@ class ADBUtils {
     final brandFuture = runCmd(
       ['-s', serialNumber, 'shell', 'getprop', 'ro.product.brand'],
       printOutput: false,
+      timeout: enrichTimeout,
     );
     final marketFuture = runCmd(
       ['-s', serialNumber, 'shell', 'getprop', 'ro.product.marketname'],
       printOutput: false,
+      timeout: enrichTimeout,
     );
     final modelFuture = runCmd(
       ['-s', serialNumber, 'shell', 'getprop', 'ro.product.model'],
       printOutput: false,
+      timeout: enrichTimeout,
     );
 
     final brandResult = await brandFuture;
