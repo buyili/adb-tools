@@ -34,7 +34,7 @@ jobs:
     steps:
       # 下到 runner.temp 而不是工作区：后面的 checkout 会 git clean 掉工作区里的未跟踪文件
       - name: Download build artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           run-id: ${{ github.event.workflow_run.id || inputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -82,7 +82,7 @@ jobs:
       # 只为拿 CHANGELOG.md：checkout 到这次发布的 tag
       - name: Checkout release tag
         if: steps.meta.outputs.should_release == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ steps.meta.outputs.tag }}
           fetch-depth: 1
