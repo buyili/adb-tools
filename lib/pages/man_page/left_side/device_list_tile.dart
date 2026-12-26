@@ -290,12 +290,30 @@ class TileTitle extends StatelessWidget {
     final realName = deviceRealName(device);
     // 用了自定义名称时，把设备真实型号用灰色小字挂在后面，方便对照
     final showRealName = hasCustomName(device) && realName.isNotEmpty;
+    final instanceName = device.mdnsServiceName?.trim() ?? '';
 
     return Row(
       children: [
+        // 第一列：地址（mDNS 行在地址下方补一行服务实例名）
         SizedBox(
           width: 160,
-          child: CopyableText(device.serialNumber),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CopyableText(device.serialNumber),
+              if (instanceName.isNotEmpty)
+                Text(
+                  instanceName,
+                  style: TextStyle(
+                    fontSize: 11,
+                    height: 1.1,
+                    color:
+                        colorScheme.onSurfaceVariant.withValues(alpha: 0.72),
+                  ),
+                ),
+            ],
+          ),
         ),
         Flexible(
           child: DefaultTextStyle.merge(

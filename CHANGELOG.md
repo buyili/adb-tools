@@ -6,6 +6,10 @@
 
 ## [0.11.2] - 2026-12-26
 
+### 新增
+
+- mDNS 发现的设备行在 `ip:port` 下方显示完整服务实例名（`adb-<序列号>-<随机后缀>`），与 `adb mdns services` 输出、手机端广播名对得上，不再只显示截断的序列号片段。
+
 ### 构建与发布
 
 - 内置 adb 升级到 platform-tools 37.0.3（Windows / Linux / macOS 三平台同步替换 `adb`，Windows 另换 `AdbWinApi.dll`、`AdbWinUsbApi.dll`），adb 协议版本仍为 1.0.41。

@@ -283,10 +283,12 @@ const String mdnsDeviceState = 'mdns';
 ///
 /// 地址当 serialNumber（connect 需要它），服务名里的手机序列号当 hardwareId，
 /// 这样连上之后能直接和已有记录按身份合并。
+/// 完整服务实例名单独存起来，界面挂在 ip:port 下方当副标题。
 DeviceInfo _mdnsServiceToDevice(MdnsService service) {
   return DeviceInfo()
     ..serialNumber = service.address
     ..hardwareId = service.deviceSerial
+    ..mdnsServiceName = service.name
     ..state = mdnsDeviceState
     ..wifi = true
     ..model = service.deviceSerial ?? (service.needsPairing ? '无线调试' : 'TCP');

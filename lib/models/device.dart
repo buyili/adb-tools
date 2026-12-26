@@ -132,6 +132,10 @@ class DeviceInfo extends Device {
   bool isTitle = false;
   bool isHistory = false;
 
+  /// mDNS 发现的完整服务实例名（如 `adb-bb0c022c-Pj0nX2`），只有 mDNS 行有值。
+  /// 只用于界面展示，不落库：挂在 ip:port 下方当副标题。
+  String? mdnsServiceName;
+
   static DeviceInfo fromDevice(Device device) {
     return DeviceInfo()
       ..serialNumber = device.serialNumber
@@ -162,6 +166,7 @@ class DeviceInfo extends Device {
       ..hardwareId = hardwareId
       ..lastSeenAt = lastSeenAt
       ..name = name
+      ..mdnsServiceName = mdnsServiceName
       ..wifi = wifi
       ..connected = connected
       ..isTitle = isTitle
