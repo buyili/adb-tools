@@ -214,6 +214,16 @@ bool _refreshInFlight = false;
 /// adb 卡死过：只在「无响应 ↔ 恢复」翻转时各提示一次，不每轮刷屏。
 bool _adbStalled = false;
 
+/// MainPage 那层 `ScaffoldMessenger` 的 key。
+///
+/// 轮询跑在 provider 里，`ref.context` 指向 MainPage 自身；而 MainPage 自己
+/// 又包了一层 `ScaffoldMessenger`（main_page.dart）。从 MainPage 的 context
+/// 往上找，只会找到 MaterialApp 那层根 messenger，那层底下没有注册任何
+/// Scaffold，`showSnackBar` 进去等于扔进黑洞——提示永远不显示。
+/// 所以这里直接拿 MainPage 那层 messenger 的 key 来弹。
+final GlobalKey<ScaffoldMessengerState> appScaffoldMessengerKey =
+    GlobalKey<ScaffoldMessengerState>();
+
 Future<void> refreshDeviceList(WidgetRef ref, {bool printOutput = true}) async {
   if (_refreshInFlight) return;
   _refreshInFlight = true;
@@ -223,10 +233,10 @@ Future<void> refreshDeviceList(WidgetRef ref, {bool printOutput = true}) async {
 
     if (!scan.ok) {
       // 这轮拿不到可信结果：保留上一次的设备列表，别把界面清成「0 台」。
-      _noteStalled(ref, scan.error);
+      _noteStalled(scan.error);
       return;
     }
-    _clearStalled(ref);
+    _clearStalled();
 
     List<DeviceInfo> tempConnectedDevices = scan.devices;
 
@@ -259,27 +269,24 @@ Future<void> refreshDeviceList(WidgetRef ref, {bool printOutput = true}) async {
 }
 
 /// adb 无响应时的提示：只在本轮第一次卡住时说一句，附上原因首行。
-void _noteStalled(WidgetRef ref, String error) {
+void _noteStalled(String error) {
   if (_adbStalled) return;
   _adbStalled = true;
-  final context = ref.context;
-  if (!context.mounted) return;
   final first = error
       .split('\n')
       .map((line) => line.trim())
       .firstWhere((line) => line.isNotEmpty, orElse: () => 'adb 无响应');
-  ScaffoldMessenger.of(context).showSnackBar(
+  appScaffoldMessengerKey.currentState?.showSnackBar(
     SnackBar(content: Text('adb 无响应，10 秒后重试：$first')),
   );
 }
 
-void _clearStalled(WidgetRef ref) {
+void _clearStalled() {
   if (!_adbStalled) return;
   _adbStalled = false;
-  final context = ref.context;
-  if (!context.mounted) return;
-  ScaffoldMessenger.of(context)
-      .showSnackBar(const SnackBar(content: Text('adb 已恢复')));
+  appScaffoldMessengerKey.currentState?.showSnackBar(
+    const SnackBar(content: Text('adb 已恢复')),
+  );
 }
 
 /// mDNS 发现的设备用一个独立的 state 标记，界面据此决定按钮

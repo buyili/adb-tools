@@ -51,6 +51,7 @@ class _MainPageState extends ConsumerState<MainPage> {
   @override
   Widget build(BuildContext context) {
     return ScaffoldMessenger(
+      key: appScaffoldMessengerKey,
       child: Scaffold(
         body: Container(
           padding: const EdgeInsets.all(12.0),
