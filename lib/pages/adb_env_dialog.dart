@@ -169,7 +169,13 @@ class _AdbEnvDialogState extends ConsumerState<AdbEnvDialog> {
 
   Widget _currentCard(AdbEnvReport report, AdbEnvState state) {
     final theme = Theme.of(context);
-    final client = report.clientFor(state.pinnedPath);
+    // 自动模式下应用真正执行的是解析出来的那条，和 PATH #1 通常一致但不必定，
+    // 直接把它列出来，用户能自己核对「投屏用的是不是这一个」
+    final resolved = state.isPinned ? null : AdbEnv.resolvedPath;
+    // PATH 里没有 adb 但解析到了随包内置的那个时，clientFor 会给 null；
+    // 这时按解析到的路径回查候选，版本才不会显示成「未检测到」
+    final client = report.clientFor(state.pinnedPath) ??
+        (resolved == null ? null : _candidateAt(report, resolved));
 
     return Container(
       width: double.infinity,
@@ -191,16 +197,12 @@ class _AdbEnvDialogState extends ConsumerState<AdbEnvDialog> {
               ),
               const SizedBox(width: 6),
               Expanded(
-                child: Tooltip(
-                  message: state.label,
-                  child: Text(
-                    state.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 12,
-                    ),
+                // 路径完整显示，宽度不够就折行，不省略
+                child: Text(
+                  state.label,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
                   ),
                 ),
               ),
@@ -228,6 +230,20 @@ class _AdbEnvDialogState extends ConsumerState<AdbEnvDialog> {
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
+          if (!state.isPinned) ...[
+            const SizedBox(height: 2),
+            Text(
+              // 长路径完整折行，不省略
+              '实际使用：${resolved ?? '未找到 adb'}',
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 11,
+                color: resolved == null
+                    ? theme.colorScheme.error
+                    : theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
           const SizedBox(height: 6),
           Row(
             children: [
@@ -255,6 +271,15 @@ class _AdbEnvDialogState extends ConsumerState<AdbEnvDialog> {
         ],
       ),
     );
+  }
+
+  /// 在候选列表里按路径找一条（Windows 上路径不区分大小写）
+  AdbCandidate? _candidateAt(AdbEnvReport report, String path) {
+    final target = path.toLowerCase();
+    for (final candidate in report.candidates) {
+      if (candidate.path.toLowerCase() == target) return candidate;
+    }
+    return null;
   }
 
   // ---------------------------------------------------------------------------
@@ -347,12 +372,6 @@ class _AdbEnvDialogState extends ConsumerState<AdbEnvDialog> {
                 ),
               ),
               const SizedBox(width: 10),
-              if (running)
-                Text(
-                  '版本 ${server.versionText}',
-                  style: const TextStyle(fontSize: 12),
-                ),
-              const SizedBox(width: 10),
               Text(
                 '端口 ${AdbEnv.adbServerPort}',
                 style: TextStyle(
@@ -374,7 +393,36 @@ class _AdbEnvDialogState extends ConsumerState<AdbEnvDialog> {
           ),
           if (running) ...[
             const SizedBox(height: 4),
+            // host:version 只回协议码 1.0.41，platform-tools 版本得另外问
             Row(
+              children: [
+                Text(
+                  '版本 ${server.versionText}',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Tooltip(
+                    message: _platformToolsTooltip(server),
+                    child: Text(
+                      'Platform-Tools ${server.platformToolsText}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11,
+                        color: server.platformToolsKnown
+                            ? theme.colorScheme.onSurface
+                            : theme.colorScheme.outline,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   '来源 ',
@@ -384,18 +432,14 @@ class _AdbEnvDialogState extends ConsumerState<AdbEnvDialog> {
                   ),
                 ),
                 Expanded(
-                  child: Tooltip(
-                    message: source ?? '未探测到（可能不是由本机 PowerShell 可见的进程持有）',
-                    child: Text(
-                      source == null
-                          ? '未知${pid == null ? '' : '（PID $pid）'}'
-                          : '$source${pid == null ? '' : '（PID $pid）'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 11,
-                      ),
+                  // 完整路径，超宽折行
+                  child: Text(
+                    source == null
+                        ? '未知${pid == null ? '' : '（PID $pid）'}'
+                        : '$source${pid == null ? '' : '（PID $pid）'}',
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
                     ),
                   ),
                 ),
@@ -412,6 +456,18 @@ class _AdbEnvDialogState extends ConsumerState<AdbEnvDialog> {
         ],
       ),
     );
+  }
+
+  /// 「Platform-Tools 36.0.2-…」这段的 tooltip：说清版本号是问来的还是推测的
+  String _platformToolsTooltip(AdbServerStatus server) {
+    if (!server.platformToolsKnown) {
+      return '未探到持有 ${AdbEnv.adbServerPort} 的进程或版本查询失败，可点右上角重新检测';
+    }
+    final from = server.platformToolsSource ?? server.exePath ?? '未知路径';
+    if (server.platformToolsInferred) {
+      return '未探到持有 ${AdbEnv.adbServerPort} 的进程，按协议码相同的 adb 推测：$from';
+    }
+    return '来自 server 进程：$from';
   }
 
   // ---------------------------------------------------------------------------
@@ -591,22 +647,18 @@ class _CandidateTileState extends State<_CandidateTile> {
                     Row(
                       children: [
                         Expanded(
-                          child: Tooltip(
-                            message: candidate.path,
-                            child: Text(
-                              candidate.path,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontFamily: 'monospace',
-                                fontSize: 12,
-                                color: enabled
-                                    ? theme.colorScheme.onSurface
-                                    : theme.colorScheme.outline,
-                                decoration: enabled
-                                    ? null
-                                    : TextDecoration.lineThrough,
-                              ),
+                          // 不截断：长路径折行，行高跟着变
+                          child: Text(
+                            candidate.path,
+                            style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 12,
+                              color: enabled
+                                  ? theme.colorScheme.onSurface
+                                  : theme.colorScheme.outline,
+                              decoration: enabled
+                                  ? null
+                                  : TextDecoration.lineThrough,
                             ),
                           ),
                         ),

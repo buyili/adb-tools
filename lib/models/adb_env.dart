@@ -82,6 +82,9 @@ class AdbServerStatus {
     this.pid,
     this.exePath,
     this.error,
+    this.platformToolsVersion,
+    this.platformToolsSource,
+    this.platformToolsInferred = false,
   });
 
   final bool running;
@@ -98,11 +101,27 @@ class AdbServerStatus {
   /// 端口在监听但协议查询失败时的原因
   final String? error;
 
+  /// server 二进制的 platform-tools 版本（`Version 36.0.2-13899861` 里的
+  /// `36.0.2-13899861`）。`host:version` 只回协议码，这个必须另外问。
+  final String? platformToolsVersion;
+
+  /// [platformToolsVersion] 是从哪个 exe 探到的
+  final String? platformToolsSource;
+
+  /// 版本号是按「协议码相同的 client」推测的，而不是问 server 进程本身
+  final bool platformToolsInferred;
+
   bool get versionKnown => versionCode != null;
 
   String get versionText => versionKnown ? '1.0.$versionCode' : '未知';
 
   String get stateText => running ? '运行中' : '未运行';
+
+  bool get platformToolsKnown =>
+      platformToolsVersion != null && platformToolsVersion!.isNotEmpty;
+
+  String get platformToolsText =>
+      platformToolsKnown ? platformToolsVersion! : '未知';
 }
 
 /// 一次完整检测的快照。

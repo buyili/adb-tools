@@ -144,8 +144,9 @@ class ADBUtils {
   /// 超时时 `kill()` 只杀得掉 cmd.exe，真正的 adb.exe 变成孤儿继续抱着 5037 的连接，
   /// 于是每 10 秒的轮询就在后台堆一个退不出的 `adb devices -l`。
   ///
-  /// 可执行文件由 [AdbEnv.exePath] 决定：默认是裸名 `adb`（按系统 PATH 解析），
-  /// 用户在「ADB 环境」面板里指定过就是那个绝对路径。绝对路径带空格也没问题，
+  /// 可执行文件由 [AdbEnv.exePath] 决定，也就是 [AdbEnv.resolvedPath]：手动指定
+  /// 的那个、PATH 顺序里第一个 adb，或随包内置 adb。投屏的 scrcpy 也拿同一个路径，
+  /// 两处不会指向两个 client。都解析不到才退回裸名 `adb`。绝对路径带空格也没问题，
   /// 参数是直接传给进程的，不经过任何 shell。
   static Future<CmdPlusResult> exec(
     List<String> args, {

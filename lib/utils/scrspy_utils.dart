@@ -20,9 +20,10 @@ class ScrcpyUtils {
     var controller = ShellLinesController();
     var shell = Shell(
         workingDirectory: workDir,
-        // 指定过 adb 就一并交给 scrcpy（它按环境变量 ADB 找 client），
-        // 避免「投屏能连、面板连不上」这种两个 client 版本不一致的怪现象。
-        // 没指定时为 null，行为与历史版本一致。
+        // 投屏始终用本应用解析到的那个 adb：scrcpy 只认环境变量 ADB，不传的话
+        // 它自己按工作目录/PATH 另找一个，就会出现「面板/命令用 client A、
+        // 投屏用 client B」，版本不一致时 server 互相踢。解析不到时才为 null，
+        // 退回 scrcpy 自己的默认行为。
         environment: AdbEnv.scrcpyEnv,
         stdoutEncoding: utf8,
         stderrEncoding: utf8,

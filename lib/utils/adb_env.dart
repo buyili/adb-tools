@@ -10,11 +10,47 @@ import '../providers/app_provider.dart';
 import 'adb_utils.dart';
 import 'prefs_key.dart';
 
+/// `adb version` 输出里能拿到的三项信息；格式不对时对应项为 null。
+typedef AdbVersionInfo = ({
+  String? version,
+  String? buildVersion,
+  String? installedAs,
+});
+
+/// 解析 `adb version` 的输出。
+///
+/// ```
+/// Android Debug Bridge version 1.0.41
+/// Version 36.0.2-13899861
+/// Installed as C:\...\adb.exe
+/// ```
+///
+/// [AdbVersionInfo] 里 `version` 是协议版本（1.0.41），
+/// `buildVersion` 才是 platform-tools 版本（36.0.2-13899861）。
+AdbVersionInfo parseAdbVersionOutput(String text) {
+  final version = RegExp(r'Android Debug Bridge version\s+([\w.\-]+)')
+      .firstMatch(text)
+      ?.group(1);
+  final buildVersion = RegExp(r'^Version\s+([\w.\-]+)', multiLine: true)
+      .firstMatch(text)
+      ?.group(1);
+  final installedAs = RegExp(r'^Installed as\s+(.+)$', multiLine: true)
+      .firstMatch(text)
+      ?.group(1)
+      ?.trim();
+  return (
+    version: version,
+    buildVersion: buildVersion,
+    installedAs: installedAs,
+  );
+}
+
 /// ADB 环境：当前用哪个 adb client、机器上有哪些 adb、5037 上的 server 是多少版。
 ///
 /// 三件事分开看：
-/// - **执行**：所有 adb 命令最终走 [ADBUtils.exec]，那里的可执行文件由 [exePath] 决定。
-///   未指定（[isPinned] 为 false）时保持裸名 `adb`，行为与历史版本完全一致。
+/// - **执行**：所有 adb 命令最终走 [ADBUtils.exec]，那里的可执行文件由 [exePath] 决定，
+///   而 [exePath] 就是 [resolvedPath]（手动指定 → PATH 顺序 → 随包内置），
+///   投屏用的 scrcpy 也从 [scrcpyEnv] 拿到同一个路径，全应用只有这一处解析。
 /// - **检测**：只读文件系统 + 每条候选跑一次 `adb version`，不启动、不重启 server。
 /// - **server**：用 smart-socket 的 `host:version` 直接问 5037，不依赖任何 client，
 ///   所以即使当前 adb 起不来也能看到运行中的 server 版本。
@@ -33,6 +69,10 @@ class AdbEnv {
   /// 用户手动指定的 adb 绝对路径；null 表示自动（PATH）
   static String? _pinnedPath;
 
+  /// [resolvedPath] 的缓存；`_resolvedCached` 为 false 时重新解析
+  static String? _resolvedPath;
+  static bool _resolvedCached = false;
+
   /// prefs 读取只做一次，供 [load] / [ensureLoaded] 共享
   static Future<void>? _loading;
 
@@ -40,15 +80,61 @@ class AdbEnv {
 
   static bool get isPinned => (_pinnedPath ?? '').isNotEmpty;
 
-  /// 所有 adb 命令实际执行的可执行文件
-  static String get exePath => isPinned ? _pinnedPath! : 'adb';
+  /// 本应用解析到的 adb 绝对路径：手动指定 → PATH 顺序里第一个存在的 adb
+  /// → 随包内置的 adb。都找不到返回 null。
+  ///
+  /// 「用哪个 adb」只有这一个来源：执行命令（[exePath]）和投屏（[scrcpyEnv]）
+  /// 都取它，不再各自解析一遍，否则自动模式下应用和 scrcpy 会各找一个。
+  ///
+  /// `workDir` 还没就绪时（`SteupUtils.init()` 尚未跑完）不写缓存，免得把
+  /// 「只有 PATH、没算内置」的结果钉死。
+  static String? get resolvedPath {
+    if (_resolvedCached) return _resolvedPath;
+    final resolved = _resolveClient();
+    if (isPinned || (workDir ?? '').isNotEmpty) {
+      _resolvedPath = resolved;
+      _resolvedCached = true;
+    }
+    return resolved;
+  }
+
+  static String? _resolveClient() {
+    if (isPinned && _isFile(_pinnedPath!)) return _pinnedPath;
+
+    for (final dir in _pathDirs()) {
+      final exe = '$dir${Platform.pathSeparator}$adbFileName';
+      if (_isFile(exe)) return exe;
+    }
+
+    final bundled = bundledAdbPath;
+    if (bundled.isNotEmpty && _isFile(bundled)) return bundled;
+
+    return null;
+  }
+
+  /// 选择变了就作废缓存，下一次读 [resolvedPath] 重新解析
+  static void _invalidateResolved() {
+    _resolvedPath = null;
+    _resolvedCached = false;
+  }
 
   /// 界面展示用的说法
   static String get label => isPinned ? _pinnedPath! : '自动（PATH 中的 adb）';
 
-  /// scrcpy 通过环境变量 ADB 找自己的 client；未指定时不设，保持默认行为
-  static Map<String, String>? get scrcpyEnv =>
-      isPinned ? {'ADB': _pinnedPath!} : null;
+  /// 所有 adb 命令实际执行的可执行文件。
+  ///
+  /// 解析不到时退回裸名 `adb`（交给系统按 PATH 搜），与历史行为一致。
+  static String get exePath => resolvedPath ?? 'adb';
+
+  /// 交给 scrcpy 的 `ADB` 环境变量。
+  ///
+  /// 恒为本应用解析到的那个 adb（绝对路径），投屏和面板、命令因此跑同一个
+  /// client，不会出现「投屏能连、面板连不上」这种两个 client 版本不一致的
+  /// 怪现象。只有完全解析不到时才不设，退回 scrcpy 自己按 PATH 找。
+  static Map<String, String>? get scrcpyEnv {
+    final resolved = resolvedPath;
+    return resolved == null ? null : {'ADB': resolved};
+  }
 
   static String get adbFileName => Platform.isWindows ? 'adb.exe' : 'adb';
 
@@ -76,6 +162,7 @@ class AdbEnv {
   static Future<void> _readPinnedPath() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = (prefs.getString(PKEY_ADB_PATH) ?? '').trim();
+    _invalidateResolved();
     if (saved.isEmpty) {
       _pinnedPath = null;
       return;
@@ -95,6 +182,7 @@ class AdbEnv {
   static Future<bool> pin(String? path) async {
     final prefs = await SharedPreferences.getInstance();
     final trimmed = (path ?? '').trim();
+    _invalidateResolved();
     if (trimmed.isEmpty) {
       _pinnedPath = null;
       await prefs.remove(PKEY_ADB_PATH);
@@ -152,7 +240,7 @@ class AdbEnv {
 
     return AdbEnvReport(
       candidates: candidates,
-      server: await serverStatus(),
+      server: await serverStatus(known: candidates),
       pinnedPath: _pinnedPath,
       scannedAt: DateTime.now(),
     );
@@ -257,9 +345,8 @@ class AdbEnv {
     }
 
     final text = '${result.stdout}\n${result.stderr}';
-    final version = RegExp(r'Android Debug Bridge version\s+([\w.\-]+)')
-        .firstMatch(text)
-        ?.group(1);
+    final parsed = parseAdbVersionOutput(text);
+    final version = parsed.version;
     if (version == null || version.isEmpty) {
       final first = text
           .split('\n')
@@ -272,13 +359,8 @@ class AdbEnv {
 
     candidate.version = version;
     candidate.versionCode = int.tryParse(version.split('.').last);
-    candidate.buildVersion = RegExp(r'^Version\s+([\w.\-]+)', multiLine: true)
-        .firstMatch(text)
-        ?.group(1);
-    candidate.installedAs = RegExp(r'^Installed as\s+(.+)$', multiLine: true)
-        .firstMatch(text)
-        ?.group(1)
-        ?.trim();
+    candidate.buildVersion = parsed.buildVersion;
+    candidate.installedAs = parsed.installedAs;
     candidate.error = null;
   }
 
@@ -346,7 +428,13 @@ class AdbEnv {
   ///
   /// 端口没监听 → 未运行；监听但协议查询失败 → 运行中、版本未知。
   /// 全程只发一次 `host:version`，不会把 server 拉起来、也不会改它的状态。
-  static Future<AdbServerStatus> serverStatus() async {
+  ///
+  /// `host:version` 只回协议码（1.0.41），platform-tools 版本（36.0.2-…）
+  /// 另按 [_resolveServerPlatformTools] 取；[known] 是本次已探测过的候选，
+  /// 用来复用结果、避免多起进程。
+  static Future<AdbServerStatus> serverStatus({
+    List<AdbCandidate> known = const <AdbCandidate>[],
+  }) async {
     Socket socket;
     try {
       socket = await Socket.connect(
@@ -373,6 +461,11 @@ class AdbEnv {
     }
 
     final process = await _detectServerProcess();
+    final platformTools = await _resolveServerPlatformTools(
+      exePath: process.exePath,
+      serverVersionCode: versionCode,
+      known: known,
+    );
 
     return AdbServerStatus(
       running: true,
@@ -380,7 +473,56 @@ class AdbEnv {
       pid: process.pid,
       exePath: process.exePath,
       error: versionCode == null ? (error ?? '协议查询无响应') : null,
+      platformToolsVersion: platformTools.version,
+      platformToolsSource: platformTools.source,
+      platformToolsInferred: platformTools.inferred,
     );
+  }
+
+  /// 取运行中 server 的 platform-tools 版本，按可靠性从高到低：
+  ///
+  /// 1. server 进程的 exe 就是本次探测过的某个候选 → 直接复用它的版本号；
+  /// 2. 否则对这条 exe 跑一次 `adb version`（只打印版本，不碰 server）；
+  /// 3. 拿不到进程 exe 时，按协议码相同的候选推测（标记 `inferred`）。
+  ///
+  /// 都失败返回空，界面显示「未知」，不编造版本号。
+  static Future<({String? version, String? source, bool inferred})>
+      _resolveServerPlatformTools({
+    required String? exePath,
+    required int? serverVersionCode,
+    required List<AdbCandidate> known,
+  }) async {
+    if (exePath != null && exePath.isNotEmpty) {
+      for (final candidate in known) {
+        final build = candidate.buildVersion;
+        if (!candidate.exists || build == null || build.isEmpty) continue;
+        if (_isSamePath(candidate.path, exePath)) {
+          return (version: build, source: exePath, inferred: false);
+        }
+      }
+
+      final result = await _runVersion(exePath);
+      if (result != null) {
+        final build =
+            parseAdbVersionOutput('${result.stdout}\n${result.stderr}')
+                .buildVersion;
+        if (build != null && build.isNotEmpty) {
+          return (version: build, source: exePath, inferred: false);
+        }
+      }
+    }
+
+    if (serverVersionCode != null) {
+      for (final candidate in known) {
+        final build = candidate.buildVersion;
+        if (!candidate.exists || build == null || build.isEmpty) continue;
+        if (candidate.versionCode == serverVersionCode) {
+          return (version: build, source: candidate.path, inferred: true);
+        }
+      }
+    }
+
+    return (version: null, source: null, inferred: false);
   }
 
   /// smart-socket：`000Chost:version` → `OKAY` + 4 位十六进制长度 + 十六进制版本号
