@@ -1,9 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-/// GitHub / Gitee Release 版本检查。
+/// GitHub Release 版本检查。
 ///
-/// 零额外依赖，用 dart:io HttpClient 调 REST API。
+/// 两条通道，都不需要 token：
+/// 1. REST API `/releases/latest`，额度按出口 IP 计（未认证每小时 60 次），
+///    出口 IP 的额度被别处用完时会直接返回 403。
+/// 2. 网页 `/releases/latest` 的 302 跳转，从 Location 里取 tag，
+///    不吃 API 配额，所以 API 限流时仍能拿到版本。
 class UpdateChecker {
   UpdateChecker._();
 
@@ -11,34 +16,47 @@ class UpdateChecker {
   static const String _owner = 'buyili';
   static const String _repo = 'adb-tools';
 
-  /// 远端最新 release 信息。
-  static Future<RemoteRelease?> fetchLatest({
+  /// 单条通道的整体超时，避免「正在检查更新…」一直挂着。
+  static const Duration _channelTimeout = Duration(seconds: 12);
+
+  /// 检查远端最新 release。
+  static Future<UpdateCheckResult> fetchLatest({
     String owner = _owner,
     String repo = _repo,
   }) async {
-    // 先试 GitHub，失败试 Gitee。
-    final candidates = [
-      _ApiEndpoint(
-        url: Uri.parse('https://api.github.com/repos/$owner/$repo/releases/latest'),
-        webUrl: 'https://github.com/$owner/$repo/releases',
-      ),
-      _ApiEndpoint(
-        url: Uri.parse('https://gitee.com/api/v5/repos/$owner/$repo/releases/latest'),
-        webUrl: 'https://gitee.com/$owner/$repo/releases',
-      ),
-    ];
-    for (final ep in candidates) {
-      try {
-        final result = await _getJson(ep.url);
-        final tag = (result['tag_name'] as String?) ?? '';
-        if (tag.isEmpty) continue;
-        final url = (result['html_url'] as String?) ?? ep.webUrl;
-        return RemoteRelease(tag: tag, url: url);
-      } catch (_) {
-        continue;
+    final reasons = <String>[];
+
+    // 通道 1：REST API。
+    try {
+      final json = await _getJson(
+        Uri.parse('https://api.github.com/repos/$owner/$repo/releases/latest'),
+      );
+      final tag = (json['tag_name'] as String?) ?? '';
+      if (tag.isNotEmpty) {
+        return UpdateCheckResult.found(RemoteRelease(
+          tag: tag,
+          url: (json['html_url'] as String?) ?? _releasesPage(owner, repo),
+        ));
       }
+      reasons.add('GitHub API 未返回版本号');
+    } catch (e) {
+      reasons.add('GitHub API ${_describe(e)}');
     }
-    return null;
+
+    // 通道 2：网页跳转（不占 API 配额）。
+    try {
+      final tag = await _latestTagFromRedirect(
+        Uri.parse('https://github.com/$owner/$repo/releases/latest'),
+      );
+      return UpdateCheckResult.found(RemoteRelease(
+        tag: tag,
+        url: 'https://github.com/$owner/$repo/releases/tag/$tag',
+      ));
+    } catch (e) {
+      reasons.add('Releases 页 ${_describe(e)}');
+    }
+
+    return UpdateCheckResult.failed(reasons.join('；'));
   }
 
   /// 比较版本号。
@@ -75,25 +93,90 @@ class UpdateChecker {
     ];
   }
 
+  static String _releasesPage(String owner, String repo) =>
+      'https://github.com/$owner/$repo/releases';
+
+  static HttpClient _newClient() => HttpClient()
+    ..connectionTimeout = const Duration(seconds: 8)
+    ..userAgent = 'adb-tools-update-checker';
+
   static Future<Map<String, dynamic>> _getJson(Uri uri) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 8);
+    final client = _newClient();
     try {
-      final req = await client.getUrl(uri);
-      req.headers.set(HttpHeaders.userAgentHeader, 'adb-tools-update-checker');
-      final resp = await req.close();
-      if (resp.statusCode != 200) {
-        throw HttpException(
-          '${resp.statusCode} ${resp.reasonPhrase}',
-          uri: uri,
-        );
-      }
-      final body = await resp.transform(utf8.decoder).join();
+      final body = await () async {
+        final req = await client.getUrl(uri);
+        final resp = await req.close();
+        if (resp.statusCode != 200) {
+          await resp.drain<void>();
+          throw _HttpStatusError(resp.statusCode, resp.reasonPhrase, uri);
+        }
+        return resp.transform(utf8.decoder).join();
+      }()
+          .timeout(_channelTimeout);
       return jsonDecode(body) as Map<String, dynamic>;
     } finally {
-      client.close();
+      client.close(force: true);
     }
   }
+
+  /// 读 `/releases/latest` 的跳转取 tag。
+  ///
+  /// 302 的 Location 形如 `.../releases/tag/v0.11.0`；仓库没有 release 时是 404。
+  static Future<String> _latestTagFromRedirect(Uri uri) async {
+    final client = _newClient();
+    try {
+      final location = await () async {
+        final req = await client.getUrl(uri);
+        req.followRedirects = false;
+        final resp = await req.close();
+        final status = resp.statusCode;
+        await resp.drain<void>();
+        final loc = resp.headers.value(HttpHeaders.locationHeader);
+        if (loc != null && status >= 300 && status < 400) return loc;
+        throw _HttpStatusError(status, resp.reasonPhrase, uri);
+      }()
+          .timeout(_channelTimeout);
+
+      final resolved = uri.resolve(location);
+      final segments = resolved.pathSegments;
+      final tagIdx = segments.indexOf('tag');
+      if (tagIdx < 0 || tagIdx == segments.length - 1) {
+        throw const FormatException('跳转地址里没有 tag');
+      }
+      return Uri.decodeComponent(segments[tagIdx + 1]);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// 把异常翻成给用户看的一句话，区分限流 / 不存在 / 网络不可达。
+  static String _describe(Object e) {
+    if (e is _HttpStatusError) {
+      final code = e.code;
+      if (code == 403 || code == 429) return '限流（$code），请稍后再试';
+      if (code == 404) return '不存在（404）';
+      return '请求失败（$code）';
+    }
+    if (e is TimeoutException) return '超时';
+    if (e is SocketException) return '网络不可达';
+    if (e is TlsException) return 'TLS 握手失败';
+    if (e is FormatException) return '返回内容异常';
+    return '请求失败（$e）';
+  }
+}
+
+/// 检查结果：成功带 release，失败带用户可读的原因。
+class UpdateCheckResult {
+  final RemoteRelease? release;
+
+  /// 失败原因（成功时为 null），多通道原因用「；」拼接。
+  final String? error;
+
+  const UpdateCheckResult.found(RemoteRelease this.release) : error = null;
+
+  const UpdateCheckResult.failed(String this.error) : release = null;
+
+  bool get isSuccess => release != null;
 }
 
 /// 远端 release 信息。
@@ -103,8 +186,13 @@ class RemoteRelease {
   const RemoteRelease({required this.tag, required this.url});
 }
 
-class _ApiEndpoint {
-  final Uri url;
-  final String webUrl;
-  const _ApiEndpoint({required this.url, required this.webUrl});
+/// 非 200 / 非 30x 的响应。
+class _HttpStatusError implements Exception {
+  final int code;
+  final String? reason;
+  final Uri uri;
+  const _HttpStatusError(this.code, this.reason, this.uri);
+
+  @override
+  String toString() => '$code ${reason ?? ''} ($uri)';
 }

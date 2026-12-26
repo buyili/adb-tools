@@ -3,7 +3,7 @@ import 'dart:io';
 
 /// 远端 Release 条目。
 ///
-/// 从 GitHub / Gitee Releases API 拉取，替代原来硬编码的 kReleaseHistory。
+/// 从 GitHub Releases API 拉取，替代原来硬编码的 kReleaseHistory。
 class ReleaseEntry {
   final String tag; // 如 "v0.4.0"
   final String version; // 去掉 v 前缀和 build number，如 "0.4.0"
@@ -20,7 +20,7 @@ class ReleaseEntry {
   });
 }
 
-/// 发布历史获取器（GitHub / Gitee Releases API）。
+/// 发布历史获取器（GitHub Releases API）。
 class ChangelogFetcher {
   ChangelogFetcher._();
 
@@ -29,7 +29,8 @@ class ChangelogFetcher {
 
   /// 拉取全部发布历史（按时间倒序）。
   ///
-  /// 先试 GitHub，失败自动 fallback 到 Gitee。
+  /// 只走 GitHub Releases API：Gitee 上没有本仓库镜像，那条通道只会 404。
+  /// 返回 null 时调用方用 [kFallbackReleaseHistory] 兜底。
   static Future<List<ReleaseEntry>?> fetchAll({
     String owner = _owner,
     String repo = _repo,
@@ -38,10 +39,6 @@ class ChangelogFetcher {
       _ApiSource(
         releasesUrl: Uri.parse('https://api.github.com/repos/$owner/$repo/releases'),
         webBase: 'https://github.com/$owner/$repo/releases',
-      ),
-      _ApiSource(
-        releasesUrl: Uri.parse('https://gitee.com/api/v5/repos/$owner/$repo/releases'),
-        webBase: 'https://gitee.com/$owner/$repo/releases',
       ),
     ];
     for (final src in candidates) {

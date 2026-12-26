@@ -383,13 +383,19 @@ class _VersionChipState extends State<_VersionChip> {
     // 先在按钮上显示 loading，这里简单用提示 + 异步。
     AppToast.info('正在检查更新…');
     try {
-      final remote = await UpdateChecker.fetchLatest();
-      if (remote == null) {
+      final result = await UpdateChecker.fetchLatest();
+      if (!result.isSuccess) {
         if (!context.mounted) return;
         AppToast.dismissAll();
-        AppToast.warning('无法连接到 GitHub / Gitee');
+        AppToast.warning(
+          '检查更新失败',
+          description: result.error,
+          actionLabel: '打开 Releases 页',
+          onAction: () => _openUrl('https://github.com/buyili/adb-tools/releases'),
+        );
         return;
       }
+      final remote = result.release!;
       final cmp = UpdateChecker.compare(currentVersion, remote.tag);
       if (cmp >= 0) {
         if (!context.mounted) return;
