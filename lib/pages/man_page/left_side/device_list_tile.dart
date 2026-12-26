@@ -13,6 +13,10 @@ class DeviceListTile extends ConsumerWidget {
   final DeviceInfo device;
   final Function()? onTap;
   final Function()? onOpenTcpipPort;
+
+  /// adbd 切回 USB 模式（关闭 TCP/IP 监听）
+  final Function()? onCloseTcpipPort;
+
   final Function()? onConnect;
   final Function()? onDisconnect;
   final Function()? onDelete;
@@ -31,6 +35,7 @@ class DeviceListTile extends ConsumerWidget {
     required this.device,
     this.onTap,
     this.onOpenTcpipPort,
+    this.onCloseTcpipPort,
     required this.onConnect,
     required this.onDisconnect,
     required this.onDelete,
@@ -234,6 +239,15 @@ class DeviceListTile extends ConsumerWidget {
                         title: Text('Start 黑域'),
                       ),
                     ),
+                    // 和行内 Open TCP/IP 成对：adbd 退回 USB 模式，
+                    // Wi-Fi 行执行后会掉线，这里不拦，靠 Toast 说明后果
+                    const PopupMenuItem(
+                      value: 'close-tcpip',
+                      child: ListTile(
+                        leading: Icon(Icons.usb),
+                        title: Text('Close TCP/IP'),
+                      ),
+                    ),
                   ],
                 ],
                 onSelected: (value) {
@@ -249,6 +263,9 @@ class DeviceListTile extends ConsumerWidget {
                       break;
                     case 'brevent':
                       onStartBrevent?.call();
+                      break;
+                    case 'close-tcpip':
+                      onCloseTcpipPort?.call();
                       break;
                   }
                 },

@@ -614,6 +614,46 @@ class ADBUtils {
     await Future.delayed(const Duration(milliseconds: 800));
   }
 
+  /// 关闭 TCP/IP：`adb usb` 让 adbd 回到 USB 模式，`service.adb.tcp.port` 被清掉。
+  ///
+  /// 和开端口一样会重启手机端 adbd，所以同样等 800 ms 再让界面刷新。
+  /// 注意这跟 [disconnect] 不是一回事：disconnect 只断开某条 `ip:port` 连接，
+  /// 端口还在监听；这里改的是 adbd 本身的监听模式。
+  /// 在 Wi-Fi 行上执行会当场掉线，属预期行为。
+  ///
+  /// 返回 `ok=false` 时 `error` 是 adb 返回的第一行原因。
+  static Future<({bool ok, String? error})> closeTcpipPort(
+      String serialNumber) async {
+    final result = await runCmd(
+      ['-s', serialNumber, 'usb'],
+      timeout: const Duration(seconds: 30),
+    );
+
+    await Future.delayed(const Duration(milliseconds: 800));
+
+    // 判定顺序：
+    // 1. 输出「restarting in USB mode」= 成功（Wi-Fi 行也是先打这句再掉线）；
+    // 2. 明确报错（device not found / offline / error:）直接判失败：设备已经
+    //    不在了，getprop 同样读空，不能让它落进「端口为空 = 关闭成功」那一支；
+    // 3. 其余按 service.adb.tcp.port 判断，读回来说明还开着，读空说明切走了。
+    final text = '${result.output}\n${result.error}';
+    final switched = text.contains('restarting in USB mode');
+    final failed = !switched && (result.exitCode != 0 || _looksFailed(text));
+
+    if (!failed && (switched || (await getTcpipPort(serialNumber)).isEmpty)) {
+      return (ok: true, error: null);
+    }
+
+    final firstLine = text
+        .split('\n')
+        .map((line) => line.trim())
+        .firstWhere((line) => line.isNotEmpty, orElse: () => '');
+    return (
+      ok: false,
+      error: firstLine.isEmpty ? '关闭 TCP/IP 失败' : firstLine,
+    );
+  }
+
   static Future<bool> checkTcpipOpened(String serialNumber) async {
     return (await getTcpipPort(serialNumber)).isNotEmpty;
   }

@@ -38,6 +38,40 @@ class _DeviceListState extends ConsumerState<DeviceList> {
     await ADBUtils.openTcpipPort(device.serialNumber);
   }
 
+  // 关闭 TCP/IP：adbd 退回 USB 模式。
+  // 不弹确认框，直接执行——Wi-Fi 行会当场掉线，用 Toast 说明后果和恢复方式。
+  Future<void> _onCloseTcpipPort(DeviceInfo device) async {
+    final result = await ADBUtils.closeTcpipPort(device.serialNumber);
+    if (!mounted) return;
+
+    if (!result.ok) {
+      AppToast.error('关闭 TCP/IP 失败', description: result.error);
+      refreshDeviceList(ref);
+      return;
+    }
+
+    // Wi-Fi 行关掉 tcpip 后这条 ip:port 就不存在了，顺手清掉选中态；
+    // USB 行的 serial 不变，选中态保持原样
+    if (device.wifi &&
+        device.serialNumber ==
+            ref.read(selectedDeviceProvider)?.serialNumber) {
+      ref.read(selectedDeviceProvider.notifier).state = null;
+    }
+
+    if (device.wifi) {
+      AppToast.info(
+        '已关闭 TCP/IP，无线连接已断开',
+        description: '${device.serialNumber} 已回到 USB 模式；要重新开端口请接 USB 后点 Open TCP/IP',
+      );
+    } else {
+      AppToast.success(
+        '已关闭 TCP/IP',
+        description: '${device.serialNumber} 已回到 USB 模式',
+      );
+    }
+    refreshDeviceList(ref);
+  }
+
   // start shizuku
   void _onStartShizuku(DeviceInfo device) async {
     final started = await ADBUtils.startShizukuAuto(device.serialNumber);
@@ -189,6 +223,9 @@ class _DeviceListState extends ConsumerState<DeviceList> {
           },
           onOpenTcpipPort: () {
             onOpenTcpipPort(deviceItem);
+          },
+          onCloseTcpipPort: () {
+            _onCloseTcpipPort(deviceItem);
           },
           onConnect: () {
             _onConnect(deviceItem);
